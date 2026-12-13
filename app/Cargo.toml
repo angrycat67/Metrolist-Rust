@@ -1,0 +1,22 @@
+[package]
+name = "metrolist-rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+metro-core.workspace = true
+metro-youtube = { path = "../crates/youtube" }
+metro-library = { path = "../crates/library" }
+metro-platform = { path = "../crates/platform" }
+metro-audio = { path = "../crates/audio" }
+anyhow.workspace = true
+reqwest.workspace = true
+slint = { version = "~1.14.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+fastrand = "2"
+rfd = { version = "0.15", default-features = false }
+
+[build-dependencies]
+slint-build = "~1.14.1"
+winresource = "0.1"

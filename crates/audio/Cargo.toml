@@ -1,0 +1,14 @@
+[package]
+name = "metro-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+cpal = "0.16"
+metro-core.workspace = true
+reqwest.workspace = true
+rtrb = "0.3"
+ruopus = "0.1.2"
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "isomp4", "mkv", "mp3", "pcm", "wav", "flac", "ogg", "vorbis"] }

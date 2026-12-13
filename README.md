@@ -1,0 +1,88 @@
+# Metrolist Rust
+
+**Metrolist Rust** is an independent, unofficial Rust reimplementation of [Metrolist](https://github.com/MetrolistGroup/Metrolist), built with Rust and Slint for native desktop performance, lower resource consumption and smooth playback.
+
+This experimental **Windows x64** client plays local music and YouTube Music streams. You can search your library, edit playlists, and pick up where you left off. Local playback works without an account. Signed-in sync is experimental, and [comparative performance is still unverified](VERIFICATION.md#performance-status).
+
+Credit for the original app, design and artwork goes to the [Metrolist team and contributors](https://github.com/MetrolistGroup/Metrolist/graphs/contributors). This project is maintained independently. See [credits and asset sources](CREDITS.md).
+
+![Metrolist Rust showing the local sample library](screenshots/library.png)
+
+## Build on Windows
+
+Install [stable Rust](https://rustup.rs/) with Rustfmt and Clippy, plus the Visual Studio C++ build tools and Windows SDK for MSVC. The GNU toolchain also works with MinGW-w64, GCC, `ar` and `windres` on PATH. Open PowerShell and run these commands.
+
+```powershell
+git clone https://github.com/angrycat67/Metrolist-Rust.git
+cd Metrolist-Rust
+.\Build.ps1 -Check
+```
+
+The script checks formatting, runs Clippy and the offline tests, then builds and packages the app. It uses Rust on PATH or a project-local installation in `.tools`. Once dependencies are cached, add `-Offline`. The Cargo workspace includes all the app sources, assets and test fixtures.
+
+Find the unpacked app, portable ZIP and SHA-256 checksum in `dist`. The [Windows workflow](https://github.com/angrycat67/Metrolist-Rust/actions/workflows/windows.yml) also produces unsigned MSVC builds.
+
+## Try the portable build
+
+1. Extract the complete ZIP to a writable folder. Keep `WebView2Loader.dll` alongside `metrolist-rust.exe` when included.
+2. Run `metrolist-rust.exe`. The app is unsigned. Nine original synthesized tracks and two editable playlists are in the local profile. Audio is generated on first play. **Open files** adds links to music on this PC. Leave the source files in place.
+3. Select a song to play the list from that row. The heart changes its liked state. The list with a plus adds a copy to a playlist. The list with a note appends to the queue. Open the queue from the bottom bar to move or remove individual copies. Select the pencil beside an editable playlist title to rename it.
+4. Press **Ctrl+K**, enter a query and press **Enter**. Search covers the current profile’s library, liked songs and playlist tracks. YouTube Music results appear below local matches when connected. A connection is required for streaming.
+
+With the library focused, use **Up** and **Down** to select a row, **Enter** to play it, and **Space** to play or pause. **Home**, **End**, **Page Up** and **Page Down** jump through long lists. **Ctrl+J** toggles the queue at the current song. Press **Escape** to close it.
+
+![The playback queue with the current song selected](screenshots/queue.png)
+
+**Account warning.** The [upstream project](https://github.com/MetrolistGroup/Metrolist#readme) warns that unofficial access may violate YouTube’s terms and put an account at risk. Use a dedicated test account and a disposable playlist for verification. Live signed-in behavior remains experimental. No account is needed for local playback.
+
+## Resume listening
+
+Reopen the app and press **Play** to continue from the saved position. Playback starts paused, even if you closed the window during a song. The app remembers the queue order, selected copy of a repeated song, volume, mute and repeat mode per account and channel on this PC. Closing the window saves the position. During playback the app also saves it about every 15 seconds.
+
+The player retries short network interruptions and reopens the default Windows output if a device disconnects. If playback still stops, reconnect and press **Play**. The player requests a fresh stream and tries the last position. Select the song in the queue to start it from the beginning.
+
+**Recent** keeps up to 150 distinct songs for the current profile on this PC. Select the trash icon there and confirm **Clear history** to remove the local list. This leaves the queue and YouTube Music history intact. Clear the queue separately in the queue drawer. Signing out keeps the profile's listening data on disk for the next sign-in.
+
+## Profiles and sync
+
+**Sign in** opens a temporary Microsoft Edge WebView2 window. If missing, install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) for sign-in. The library and player are native. The app verifies the active account before committing a session or sending changes. It protects the session with Windows DPAPI. Logging out removes the saved session and returns to local music.
+
+When a session expires, automatic sync pauses. Open the account menu or press **Refresh** and choose **Sign in again**. The app checks the account and channel before replacing the saved session. Cancelling or choosing another channel leaves the current profile in place. Use **Sign out** to switch profiles.
+
+Data lives in `%LOCALAPPDATA%\MetrolistRust`. Set `METROLIST_RUST_PROFILE` to an absolute folder before launch to isolate a test. SQLite stores metadata, filenames and pending edits, partitioned by account and channel. Signed-out changes stay local. Synthesized audio is in `Previews`. Online media URLs are resolved at playback time. There is no offline streaming cache.
+
+An amber dot indicates a pending edit. The app saves the edit before changing the visible library. Signed-in profiles refresh on startup, after changes, on request and periodically. Uncertain writes are reconciled against complete reads before retry. Failed reads retain the last complete snapshot. An explicit rejection offers retry or discard. A conflicting rename shows both names. Other changes can continue. Sign back into the same account and channel to resume pending edits.
+
+If you undo a playlist addition while it is syncing and several new copies appear, the app cannot tell which one you meant to remove. Discard that pending change, check the playlist and remove the intended copy yourself.
+
+Keep only one process per profile. Close the app before copying its data or replacing the program. Preserve the entire profile, including SQLite sidecars. An encrypted session is tied to its Windows user. Never share profiles, sessions, browser data or signed audio URLs.
+
+## Development
+
+To run each build step separately, use PowerShell at the repository root with Rust on PATH.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --release --locked -- -D warnings
+cargo test --workspace --release --locked
+cargo build --workspace --release --locked
+.\packaging\windows\Package.ps1
+```
+
+The GNU package includes the WebView2 loader. Use the unpacked executable for testing. The Windows workflow skips live YouTube Music checks.
+
+## Manual checks
+
+- `cargo run --release --locked -p metro-audio --example output_probe` exercises the default output device at zero gain with upstream AAC and Opus fixtures. Append `-- --audible` for a listening check.
+- `cargo run --release --locked -p metro-youtube --example anonymous -- --live` performs a public search and a one-byte audio request.
+- `cargo run --release --locked -p metrolist-rust --example listen -- --live` runs public playback at zero gain and seeks forward and back. Append `--aac` or `--opus` to request a particular codec. Neither live command accepts a session or writes to an account.
+- `cargo run --release --locked -p metrolist-rust --example preview -- target/preview.png` renders the sample catalog for documentation. Append `--queue` to include the drawer or `--large --queue` for a synthetic 50,000-song library and queue. The diagnostic uses the app's row models and artwork workers. Its off-screen timer starts after model construction and excludes startup and display presentation.
+- See the [measurement protocol](benchmarks/README.md) and [verification record](VERIFICATION.md) in the source tree for conditions and outstanding work.
+
+## Scope and notices
+
+The app supports direct AAC and Opus URLs supplied by YouTube Music. Availability varies by track and region. Protected, signature-only and SABR-only formats are unsupported. Repeated copies require distinct remote occurrence IDs. Signed-in library reads and cross-device recovery need further validation. Video, casting, device pairing, listening rooms and other operating systems are deferred.
+
+Metrolist Rust is licensed under [GPL-3.0-only](LICENSE). Google Material Symbols are covered by the [Apache 2.0 license](assets/material-symbols/LICENSE). The portable package includes the [credits](CREDITS.md), dependency list, available crate notices and file hashes.
+
+This project has no affiliation with or endorsement from MetrolistGroup, YouTube, Google LLC, MetroList MLS or their affiliates. All trademarks belong to their respective owners.

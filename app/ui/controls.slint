@@ -1,0 +1,135 @@
+export global Theme {
+    out property <color> base: #09193b;
+    out property <color> panel: #040e28;
+    out property <color> chip: #142953;
+    out property <color> active: #22488c;
+    out property <color> highlight: #94baff;
+    out property <color> on-highlight: #052351;
+    out property <color> ink: #e4ebff;
+    out property <color> muted: #a6b6d8;
+}
+
+export component Label inherits Text {
+    color: Theme.ink;
+    font-size: 14px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Btn inherits Rectangle {
+    in property <string> name;
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> plain;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <length> size: 20px;
+    in property <color> tint: primary ? Theme.on-highlight : selected ? Theme.highlight : Theme.ink;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: name != "" ? name : label;
+    accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { clicked(); } }
+    height: 36px;
+    width: label != "" ? title.preferred-width + (icon.width > 0 ? size + 32px : 26px) : 36px;
+    border-radius: min(self.height / 2, 19px);
+    background: touch.pressed ? Theme.active : primary ? (touch.has-hover ? #b8cefc : Theme.highlight) :
+        touch.has-hover ? #274779 : selected ? Theme.active : plain ? transparent : Theme.chip;
+    border-width: focus.has-focus ? 1px : 0px;
+    border-color: Theme.highlight;
+    animate background { duration: 120ms; }
+    opacity: enabled ? 1 : 0.38;
+    forward-focus: focus;
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    glyph := Image {
+        x: (parent.width - self.width - (root.label == "" ? 0px : title.preferred-width + 7px)) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        width: root.icon.width > 0 ? root.size : 0px;
+        height: root.size;
+        colorize: root.tint;
+    }
+    title := Label {
+        text: root.label;
+        x: root.icon.width > 0 ? glyph.x + glyph.width + 7px : 0px;
+        width: root.icon.width > 0 ? parent.width - self.x : parent.width;
+        horizontal-alignment: root.icon.width > 0 ? left : center;
+        color: root.tint;
+        font-weight: 600;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RailButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <image> icon;
+    callback clicked();
+    height: 65px;
+    Btn {
+        x: (parent.width - self.width) / 2; y: 2px;
+        width: 56px; height: 33px; name: root.label;
+        icon: root.icon; size: 23px; selected: root.selected; plain: true;
+        tint: root.selected ? Theme.ink : Theme.muted;
+        clicked => { root.clicked(); }
+    }
+    Label {
+        y: 35px; height: 21px;
+        text: root.label; horizontal-alignment: center; font-size: 12px;
+        color: root.selected ? Theme.ink : Theme.muted;
+        font-weight: root.selected ? 600 : 400;
+        TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+}
+
+export component Cover inherits Rectangle {
+    in property <image> art;
+    background: Theme.chip; border-radius: 6px; clip: true;
+    Image { source: root.art.width > 0 ? root.art : @image-url("icons/MusicNote.svg");
+        width: root.art.width > 0 ? parent.width : parent.width / 2;
+        height: self.width;
+        image-fit: cover;
+    }
+}
+
+export component Field inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> search;
+    in-out property <string> value <=> input.text;
+    callback submit(string);
+    public function activate() { input.focus(); input.select-all(); }
+    height: 38px;
+    border-radius: 22px; background: Theme.chip;
+    border-color: input.has-focus ? Theme.highlight : #233960;
+    border-width: 1px;
+    if search : Image { source: @image-url("icons/Search.svg"); colorize: Theme.muted; x: 14px; height: 20px; width: 20px; }
+    if input.text == "" && !input.has-focus : Label {
+        x: input.x; text: root.placeholder;
+        color: Theme.muted; width: parent.width - 110px;
+    }
+    if search && input.text == "" && !input.has-focus : Label {
+        x: parent.width - 58px; text: "Ctrl+K"; color: Theme.muted; font-size: 12px; width: 48px;
+    }
+    input := TextInput {
+        x: root.search ? 43px : 16px; width: parent.width - self.x - 42px;
+        color: Theme.ink; font-size: 14px;
+        vertical-alignment: center; single-line: true; selection-background-color: Theme.active;
+        accessible-label: root.placeholder;
+        accepted => { root.submit(self.text); }
+    }
+    if input.text != "" : Btn {
+        icon: @image-url("icons/Close.svg"); name: @tr("Clear"); plain: true;
+        x: parent.width - 36px; size: 16px; clicked => { input.text = ""; input.focus(); if root.search {root.submit("");} }
+    }
+}

@@ -1,0 +1,11 @@
+/target/
+/dist/
+/benchmarks/runs/
+/.tools/
+*.sqlite3
+*.sqlite3-*
+*.dpapi
+*.dpapi.new
+profile.lock
+/Login/
+/Previews/
