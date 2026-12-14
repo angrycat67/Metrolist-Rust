@@ -546,6 +546,13 @@ impl State {
                     self.service.send(Command::Import(paths));
                 }
             }
+            Action::OpenMusicBrowser => {
+                ui.set_auth_error(Default::default());
+                ui.set_dialog(8);
+                if let Err(error) = metro_platform::open_music_in_browser() {
+                    ui.set_auth_error(error.to_string().into());
+                }
+            }
             Action::Account | Action::Reauthorize if !self.login => {
                 self.login = true;
                 if self.signed_in() && action == Action::Account {
@@ -924,7 +931,10 @@ impl State {
                 self.status(ui);
                 let (user, client) = match result {
                     Ok(Some(session)) => session,
-                    Ok(None) => return Ok(()),
+                    Ok(None) => {
+                        ui.set_dialog(3);
+                        return Ok(());
+                    }
                     Err(error) => {
                         ui.set_auth_error(error.to_string().into());
                         ui.set_dialog(3);

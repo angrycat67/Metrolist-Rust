@@ -7,7 +7,7 @@ export struct Row {
 }
 
 export enum Action {
-    library, liked, playlists, history, files, account, reauthorize, refresh, pick, like, add, remove,
+    library, liked, playlists, history, files, account, reauthorize, open-music-browser, refresh, pick, like, add, remove,
     enqueue, shuffle, toggle, previous, next, repeat, mute, current-like,
     home, explore, charts, releases, filter, back, play-all, radio, autoplay, quality, lyric-seek,
     delete-playlist, playlist-up, playlist-down,
@@ -417,7 +417,7 @@ export component AppWindow inherits Window {
         TouchArea { clicked => { root.dialog = 0; } }
         Rectangle {
             width: 422px; height: root.dialog == 1 ? 360px : root.dialog == 7 ? 308px
-                : root.dialog == 8 ? 298px : root.dialog == 3 ? 264px : 234px;
+                : root.dialog == 8 ? 314px : root.dialog == 3 ? 286px : 234px;
             background: #122749; border-radius: 25px;
             TouchArea {}
             Label { x: 24px; y: 20px; width: parent.width - 85px; height: 39px; font-size: 21px; font-weight: 600;
@@ -466,23 +466,28 @@ export component AppWindow inherits Window {
                     text: root.auth-error != "" ? root.auth-error
                         : root.expired ? @tr("Sign in with the same account and channel to sync pending edits.")
                         : root.signed-in ? @tr("Edits stay on this PC until synced. Sign back into the same channel to resume pending changes.")
-                        : @tr("Sign in to sync songs and playlists with YouTube Music."); }
-                if root.signed-in : Btn { x: 24px; y: parent.height - 57px;
+                        : @tr("Sign in to sync your songs and playlists. Use your regular browser to sign in, then import your session token."); }
+                if root.signed-in : Btn { x: parent.width - self.width - 24px; y: parent.height - 57px;
                     label: @tr("Sign out"); enabled: !root.busy;
                     clicked => { root.dialog = 0; root.act(Action.account, 0); } }
                 if !root.signed-in || root.expired : HorizontalLayout {
                     x: 24px; y: 157px; width: parent.width - 48px; height: 36px; spacing: 8px;
-                    Btn { label: @tr("Continue with Google"); enabled: !root.busy; primary: true;
-                        clicked => { root.dialog = 0; root.act(Action.reauthorize, 0); } }
+                    Btn { label: @tr("Open browser & import"); enabled: !root.busy; primary: true;
+                        clicked => { root.act(Action.open-music-browser, 0); } }
                     Btn { label: @tr("Use a token"); enabled: !root.busy;
                         clicked => { root.auth-error = ""; root.dialog = 8; } }
+                }
+                if !root.signed-in || root.expired : Btn {
+                    x: 24px; y: parent.height - 57px; enabled: !root.busy; plain: true;
+                    label: @tr("Google sign-in window");
+                    clicked => { root.dialog = 0; root.act(Action.reauthorize, 0); }
                 }
             }
             if root.dialog == 8 : Rectangle {
                 init => { token-input.focus(); }
-                Label { x: 24px; y: 61px; width: 374px; height: 60px; wrap: word-wrap; color: Theme.muted;
-                    text: @tr("Paste your Metrolist Advanced Login token or YouTube Music Cookie header. Keep it private."); }
-                Rectangle { x: 24px; y: 124px; width: 374px; height: 62px; border-radius: 12px;
+                Label { x: 24px; y: 61px; width: 374px; height: 77px; wrap: word-wrap; color: Theme.muted;
+                    text: @tr("Paste a Metrolist Advanced Login export or signed-in YouTube Music request headers from your browser. Keep the session private."); }
+                Rectangle { x: 24px; y: 139px; width: 374px; height: 62px; border-radius: 12px;
                     background: Theme.chip; border-width: 1px; border-color: token-input.has-focus ? Theme.highlight : #233960;
                     token-input := TextInput {
                         x: 12px; y: 8px; width: parent.width - 24px; height: parent.height - 16px;
@@ -491,11 +496,11 @@ export component AppWindow inherits Window {
                         edited => { root.auth-error = ""; }
                     }
                 }
-                Label { x: 24px; y: 191px; width: 374px; height: 45px; wrap: word-wrap; font-size: 13px;
+                Label { x: 24px; y: 206px; width: 374px; height: 45px; wrap: word-wrap; font-size: 13px;
                     color: Theme.highlight; text: root.auth-error; }
-                Btn { x: 24px; y: 240px; label: @tr("Back");
+                Btn { x: 24px; y: 257px; label: @tr("Back");
                     clicked => { root.auth-error = ""; root.dialog = 3; } }
-                Btn { x: parent.width - self.width - 24px; y: 240px; primary: true;
+                Btn { x: parent.width - self.width - 24px; y: 257px; primary: true;
                     label: @tr("Verify token"); enabled: token-input.text != "" && !root.busy;
                     clicked => { root.submit-token(token-input.text); } }
             }

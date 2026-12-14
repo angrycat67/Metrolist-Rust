@@ -21,7 +21,7 @@ use windows_sys::Win32::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     },
 };
-use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 /// Keep taskbar grouping separate from the original desktop client.
 pub fn identify_app() {
@@ -74,6 +74,32 @@ pub(super) fn protect(mut input: Vec<u8>, seal: bool) -> Result<Vec<u8>> {
 const MUSIC: &str = "https://music.youtube.com/";
 const YOUTUBE: &str = "https://www.youtube.com/";
 const AUTH_COOKIES: [&str; 3] = ["SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"];
+
+pub fn open_music_in_browser() -> Result<()> {
+    // Both strings are fixed, NUL-terminated UTF-16. The shell opens the
+    // official site with the user's default HTTPS browser.
+    let code = unsafe {
+        use windows_sys::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::w,
+        };
+        ShellExecuteW(
+            ptr::null_mut(),
+            w!("open"),
+            w!("https://music.youtube.com/"),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    anyhow::ensure!(code > 32, "Could not open YouTube Music in your browser.");
+    Ok(())
+}
+
+fn login_timed_out(elapsed: Duration, on_music: Option<Duration>) -> bool {
+    elapsed >= Duration::from_secs(300)
+        || on_music.is_some_and(|duration| duration >= Duration::from_secs(60))
+}
 
 fn login_url(url: &str) -> bool {
     [
@@ -142,6 +168,8 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
     let mut context = WebContext::new(Some(folder.join("Login")));
     let popup = proxy.clone();
     let web = WebViewBuilder::new_with_web_context(&mut context)
+        // Use the runtime defaults and keep Edge's browser protections enabled.
+        .with_additional_browser_args("")
         .with_incognito(true)
         .with_devtools(false)
         .with_navigation_handler(|url| login_url(&url))
@@ -152,14 +180,14 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
             NewWindowResponse::Deny
         })
         .with_download_started_handler(|_, _| false)
-        .with_url(
-            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F",
-        )
+        .with_url(MUSIC)
         .build(&window)
         .context("Sign-in requires the Microsoft Edge WebView2 Runtime")?;
     let mut result = Ok(None);
-    let mut next = Instant::now();
+    let started_at = Instant::now();
+    let mut next = started_at;
     let mut returned_at = None;
+    let mut visited_google = false;
     let on_music = || web.url().is_ok_and(|s| s.starts_with(MUSIC));
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(next);
@@ -167,32 +195,29 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => {
-                if returned_at.is_some() {
-                    result = Err(anyhow::anyhow!(
-                        "Google sign-in closed before YouTube Music returned a session. Try an existing token."
-                    ));
-                }
-                *flow = ControlFlow::Exit;
-            }
+            } => *flow = ControlFlow::Exit,
             Event::MainEventsCleared if Instant::now() >= next => {
                 next = Instant::now() + Duration::from_millis(850);
                 *flow = ControlFlow::WaitUntil(next);
-                if on_music() {
-                    let start = returned_at.get_or_insert_with(Instant::now);
-                    if start.elapsed() >= Duration::from_secs(60) {
-                        result = Err(anyhow::anyhow!(
-                            "YouTube Music did not return a session after sign-in. You can retry or use a token."
-                        ));
-                        *flow = ControlFlow::Exit;
-                        return;
-                    }
+                let url = web.url().unwrap_or_default();
+                visited_google |= url.starts_with("https://accounts.google.com/");
+                if visited_google && url.starts_with(MUSIC) {
+                    returned_at.get_or_insert_with(Instant::now);
+                } else {
+                    returned_at = None;
+                }
+                if login_timed_out(started_at.elapsed(), returned_at.map(|time| time.elapsed())) {
+                    result = Err(anyhow::anyhow!(
+                        "The embedded sign-in did not finish. Use your regular browser and import a session token."
+                    ));
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
+                if url.starts_with(MUSIC) {
                     let proxy = proxy.clone();
                     let _ = web.evaluate_script_with_callback(SNAPSHOT, move |snapshot| {
                         let _ = proxy.send_event(LoginEvent::Snapshot(snapshot));
                     });
-                } else {
-                    returned_at = None;
                 }
             }
             Event::UserEvent(LoginEvent::Navigate(url)) => {
@@ -251,5 +276,19 @@ mod tests {
             0
         );
         assert!(login_snapshot(r#"{"signedIn":true,"authUser":"bad"}"#).is_none());
+    }
+
+    #[test]
+    fn timeout_covers_google_and_the_return_to_music() {
+        assert!(!login_timed_out(Duration::from_secs(299), None));
+        assert!(login_timed_out(Duration::from_secs(300), None));
+        assert!(!login_timed_out(
+            Duration::from_secs(80),
+            Some(Duration::from_secs(59))
+        ));
+        assert!(login_timed_out(
+            Duration::from_secs(80),
+            Some(Duration::from_secs(60))
+        ));
     }
 }

@@ -13,4 +13,4 @@ anyhow.workspace = true
 [target.'cfg(windows)'.dependencies]
 tao = "0.34"
 wry = { version = "0.53", default-features = false, features = ["os-webview"] }
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

@@ -9,7 +9,7 @@ use std::{
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{identify_app, sign_in};
+pub use windows::{identify_app, open_music_in_browser, sign_in};
 
 #[derive(Serialize, Deserialize)]
 pub struct Session {

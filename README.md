@@ -67,12 +67,22 @@ The player retries short network interruptions and reopens the default Windows o
 
 Open **Sign in** and choose a method.
 
-- **Continue with Google** opens a private Microsoft Edge WebView2 window. Sign in and select your YouTube Music channel. If the window cannot open, install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-- **Use a token** accepts your own Metrolist **Advanced Login** export, a YouTube Music `Cookie` header, or a Metrolist session JSON object. Paste it into the masked field and select **Verify token**. The full export preserves the account index when you have multiple Google accounts. Treat the token like a password and keep it out of chats and logs.
+- **Open browser & import** opens YouTube Music in your default browser and opens the token form in the app. Follow the import steps below.
+- **Use a token** opens the token form directly. It accepts your own Metrolist **Advanced Login** export, YouTube Music request headers, or a session JSON object.
+- **Google sign-in window** opens YouTube Music in a private Microsoft Edge WebView2 window. Select **Sign in** on the YouTube Music page. Google may stop sign-in in embedded browsers. If it stalls, close the window and use your regular browser. If the window cannot open, install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). See [Google's browser requirements](https://support.google.com/accounts/answer/7675428).
 
 Both methods verify the active account before saving the session or sending library edits. The app protects the verified session with Windows DPAPI. Logging out removes the saved session and returns to local music.
 
-When a session expires, automatic sync pauses. Open the account menu or press **Refresh** and choose **Sign in again**. The app checks the account and channel before replacing the saved session. Cancelling or choosing another channel leaves the current profile in place. Use **Sign out** to switch profiles.
+When a session expires, automatic sync pauses. Open the account menu or press **Refresh**, then choose a sign-in method. The app checks the account and channel before replacing the saved session. Cancelling or choosing another channel leaves the current profile in place. Use **Sign out** to switch profiles.
+
+### Import a browser session
+
+Paste a Metrolist **Advanced Login** export if you already have one. It preserves the selected Google account index.
+
+1. In your regular browser, sign in at [YouTube Music](https://music.youtube.com/) and select the channel you want to use.
+2. Open Developer Tools, choose **Network**, then open **Library** in YouTube Music. Select a successful `POST` request to `music.youtube.com/youtubei/v1/browse`.
+3. Copy the **request headers** from that request. You can also paste just the `Cookie` header with `X-Goog-AuthUser` on its own line when present. The browser guide shows where to find the headers in Chrome, Edge and Firefox. [ytmusicapi browser authentication guide](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html)
+4. Paste into Metrolist Rust and select **Verify token**. Keep these headers private. They can grant access to your session.
 
 Data lives in `%LOCALAPPDATA%\MetrolistRust`. Set `METROLIST_RUST_PROFILE` to an absolute folder before launch to isolate a test. SQLite stores metadata, filenames and pending edits, partitioned by account and channel. Signed-out changes stay local. Synthesized audio is in `Previews`. Online media URLs are resolved at playback time. There is no offline streaming cache.
 
