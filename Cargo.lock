@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "metro-audio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -3500,7 +3500,7 @@ dependencies = [
 
 [[package]]
 name = "metro-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "smol_str 0.3.7",
@@ -3508,7 +3508,7 @@ dependencies = [
 
 [[package]]
 name = "metro-library"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "metro-core",
@@ -3519,7 +3519,7 @@ dependencies = [
 
 [[package]]
 name = "metro-platform"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "metro-core",
@@ -3532,7 +3532,7 @@ dependencies = [
 
 [[package]]
 name = "metro-youtube"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "metro-core",
  "once_cell",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "metrolist-rust"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "fastrand",

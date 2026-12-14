@@ -8,7 +8,10 @@ use std::{
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::{run_return::EventLoopExtRunReturn, windows::EventLoopBuilderExtWindows},
+    platform::{
+        run_return::EventLoopExtRunReturn,
+        windows::{EventLoopBuilderExtWindows, WindowBuilderExtWindows},
+    },
     window::WindowBuilder,
 };
 use windows_sys::Win32::{
@@ -88,6 +91,9 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
         .build();
     let proxy = events.create_proxy();
     let window = WindowBuilder::new()
+        // Tao and Slint's winit backend both register "Window Class" by default.
+        // Reusing it sends Tao's window messages to winit's window procedure.
+        .with_window_classname("MetrolistRustSignInWindow")
         .with_title("Metrolist · YouTube Music")
         .with_inner_size(tao::dpi::LogicalSize::new(540., 740.))
         .build(&events)?;
