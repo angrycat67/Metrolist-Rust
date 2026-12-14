@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)] [string] $Trace,
     [Parameter(Mandatory)] [ValidateRange(1,1000)] [double] $RefreshHz,
-    [Parameter(Mandatory)] [ValidateSet('Reference','Rust')] [string] $Build,
+    [Parameter(Mandatory)] [ValidateSet('Reference','Limusic','Rust')] [string] $Build,
     [Parameter(Mandatory)] [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string] $Session,
     [Parameter(Mandatory)] [ValidateRange(1,99999)] [int] $Pair,
     [string] $Directory = (Join-Path $PSScriptRoot 'runs')

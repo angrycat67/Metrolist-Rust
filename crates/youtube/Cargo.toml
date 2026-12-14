@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+once_cell.workspace = true
 metro-core.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

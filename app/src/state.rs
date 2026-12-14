@@ -160,7 +160,7 @@ impl State {
     }
 
     fn signed_in(&self) -> bool {
-        self.service.user != demo::local()
+        &self.service.user != demo::local()
     }
 
     pub fn notice(&mut self, ui: &AppWindow, text: impl ToString) {
@@ -211,9 +211,9 @@ impl State {
         let mut conflict = false;
         if let Some(pending) = self.problem() {
             let title = match &pending.edit {
-                Edit::Rename { title, .. } => title,
-                Edit::Like { track, .. } => &track.title,
-                Edit::Add { entry, .. } | Edit::Remove { entry, .. } => &entry.track.title,
+                Edit::Rename { title, .. } => title.as_str(),
+                Edit::Like { track, .. } => track.title.as_str(),
+                Edit::Add { entry, .. } | Edit::Remove { entry, .. } => entry.track.title.as_str(),
             };
             match &pending.status {
                 Status::Rejected(reason) => issue = format!("{title} · {reason}"),
@@ -715,7 +715,7 @@ impl State {
                 self.login = false;
                 self.status(ui);
                 result?;
-                self.switch_profile(ui, demo::local(), Youtube::new(None)?)?;
+                self.switch_profile(ui, demo::local().clone(), Youtube::new(None)?)?;
             }
             Message::Sync(result) => {
                 self.syncing = false;
@@ -833,10 +833,13 @@ impl State {
                 ui.set_length(duration);
                 ui.set_total(time(duration.round() as u32).into());
             }
-            if ui.get_position() as u32 != position as u32 {
-                ui.set_elapsed(time(position as u32).into());
+            let previous = ui.get_position();
+            if previous != position {
+                if previous as u32 != position as u32 {
+                    ui.set_elapsed(time(position as u32).into());
+                }
+                ui.set_position(position);
             }
-            ui.set_position(position);
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Locally synthesized examples. They have no YouTube identity and never sync.
 use anyhow::{Context, Result};
 use metro_core::{Account, Entry, Library, Playlist, Track};
-use std::{f32::consts::TAU, fs, path::Path};
+use std::{f32::consts::TAU, fs, io::Write, path::Path};
 
 const PIECES: [(&str, &str, &str, u32); 9] = [
     ("Amber Hour", "Glass Keys", "Daybreak", 64),
@@ -15,11 +15,12 @@ const PIECES: [(&str, &str, &str, u32); 9] = [
     ("Last Light", "Glass Keys", "Daybreak", 96),
 ];
 
-pub fn local() -> Account {
-    Account {
+pub fn local() -> &'static Account {
+    static PROFILE: std::sync::LazyLock<Account> = std::sync::LazyLock::new(|| Account {
         id: "local".into(),
         channel: "on-device".into(),
-    }
+    });
+    &PROFILE
 }
 
 pub fn library() -> Library {
@@ -27,12 +28,12 @@ pub fn library() -> Library {
         .iter()
         .enumerate()
         .map(|(i, &(title, artist, album, duration))| Track {
-            id: format!("sample:{i}"),
+            id: format!("sample:{i}").into(),
             title: title.into(),
             artist: artist.into(),
             duration,
             album: album.into(),
-            artwork: format!("art:{i}"),
+            artwork: format!("art:{i}").into(),
         })
         .collect();
     let playlist = |id: &str, title: &str, indices: &[usize]| Playlist {
@@ -67,7 +68,9 @@ pub fn render(folder: &Path, index: usize) -> Result<String> {
     let rate = 24000u32;
     let size = duration * rate * 2;
     if !path.metadata().is_ok_and(|m| m.len() == size as u64 + 44) {
-        let mut wav = Vec::with_capacity(44 + size as usize);
+        let temp = dir.join(format!("preview-{:016x}.tmp", fastrand::u64(..)));
+        let mut output = fs::File::create_new(&temp)?;
+        let mut wav = Vec::with_capacity(44 + size as usize / 128);
         wav.extend(b"RIFF");
         wav.extend((36 + size).to_le_bytes());
         wav.extend(b"WAVEfmt ");
@@ -79,14 +82,17 @@ pub fn render(folder: &Path, index: usize) -> Result<String> {
         wav.extend(b"data");
         wav.extend(size.to_le_bytes());
         let base = 110.0 * 2_f32.powf(index as f32 / 12.);
-        let beat = duration as f32 / 128.;
         let chords = [
             [0, 7, 12, 16, 23],
             [-5, 2, 7, 11, 14],
             [-3, 4, 9, 12, 16],
             [-8, -1, 4, 7, 14],
         ];
-        let mut mix = vec![0f32; (duration * rate) as usize];
+        // Each note lasts at most three seconds. Once the next beat begins,
+        // no later note can affect the prefix we have written to disk.
+        let count = (duration * rate) as usize;
+        let mut mix = vec![0f32; 3 * rate as usize];
+        let mut start = 0;
         for step in 0..128 {
             let chord = chords[(step / 8 + index) % 4];
             let note = if step % 4 == 0 {
@@ -97,21 +103,26 @@ pub fn render(folder: &Path, index: usize) -> Result<String> {
             let frequency = base * 2_f32.powf(chord[note] as f32 / 12.);
             let decay = if note == 0 { 1.2 } else { 2.25 };
             let amplitude = if note == 0 { 0.32 } else { 0.19 };
-            let start = (step as f32 * beat * rate as f32) as usize;
-            for (sample, value) in mix[start..].iter_mut().take(3 * rate as usize).enumerate() {
+            for (sample, value) in mix.iter_mut().take(count - start).enumerate() {
                 let t = sample as f32 / rate as f32;
                 let phase = TAU * frequency * t;
                 let envelope = (t * 24.).min(1.) * (-t * decay).exp() * ((3. - t) * 4.).min(1.);
                 *value += amplitude * envelope * (phase.sin() + 0.17 * (phase * 2.003).sin());
             }
+            let end = count * (step + 1) / 128;
+            let frames = end - start;
+            for (i, &v) in mix[..frames].iter().enumerate() {
+                let fade = ((count - start - i) as f32 / rate as f32 / 3.).min(1.);
+                wav.extend(((v * fade * 28000.) as i16).to_le_bytes());
+            }
+            output.write_all(&wav)?;
+            wav.clear();
+            mix.copy_within(frames.., 0);
+            let tail = mix.len() - frames;
+            mix[tail..].fill(0.);
+            start = end;
         }
-        let count = mix.len();
-        for (i, v) in mix.into_iter().enumerate() {
-            let fade = ((count - i) as f32 / rate as f32 / 3.).min(1.);
-            wav.extend(((v * fade * 28000.) as i16).to_le_bytes());
-        }
-        let temp = dir.join(format!("preview-{:016x}.tmp", fastrand::u64(..)));
-        fs::write(&temp, wav)?;
+        drop(output);
         fs::rename(temp, &path)?;
     }
     Ok(path.to_string_lossy().into_owned())

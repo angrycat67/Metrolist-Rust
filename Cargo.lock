@@ -3503,6 +3503,7 @@ name = "metro-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "smol_str 0.3.7",
 ]
 
 [[package]]
@@ -3534,6 +3535,7 @@ name = "metro-youtube"
 version = "0.1.0"
 dependencies = [
  "metro-core",
+ "once_cell",
  "reqwest",
  "serde_json",
  "sha1",
@@ -3552,6 +3554,7 @@ dependencies = [
  "metro-library",
  "metro-platform",
  "metro-youtube",
+ "once_cell",
  "reqwest",
  "rfd",
  "slint",

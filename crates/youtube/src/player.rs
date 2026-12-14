@@ -208,7 +208,7 @@ impl Youtube {
                 return Err(Error::Unavailable);
             }
             let mut response = self
-                .client
+                .client()?
                 .get(url.clone())
                 .header(USER_AGENT, profile.user_agent())
                 .header(ORIGIN, MUSIC_ORIGIN)

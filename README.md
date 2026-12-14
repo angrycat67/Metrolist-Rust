@@ -77,7 +77,7 @@ The GNU package includes the WebView2 loader. Use the unpacked executable for te
 - `cargo run --release --locked -p metro-youtube --example anonymous -- --live` performs a public search and a one-byte audio request.
 - `cargo run --release --locked -p metrolist-rust --example listen -- --live` runs public playback at zero gain and seeks forward and back. Append `--aac` or `--opus` to request a particular codec. Neither live command accepts a session or writes to an account.
 - `cargo run --release --locked -p metrolist-rust --example preview -- target/preview.png` renders the sample catalog for documentation. Append `--queue` to include the drawer or `--large --queue` for a synthetic 50,000-song library and queue. The diagnostic uses the app's row models and artwork workers. Its off-screen timer starts after model construction and excludes startup and display presentation.
-- See the [measurement protocol](benchmarks/README.md) and [verification record](VERIFICATION.md) in the source tree for conditions and outstanding work.
+- The [measurement protocol](benchmarks/README.md) covers large local libraries and separate comparisons against Metrolist and [Limusic](https://github.com/SimoHypers/limusic). See the [verification record](VERIFICATION.md) for results and outstanding checks.
 
 ## Scope and notices
 

@@ -1,7 +1,8 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string] $Directory = (Join-Path $PSScriptRoot 'runs')
+    [string] $Directory = (Join-Path $PSScriptRoot 'runs'),
+    [ValidateSet('Reference','Limusic')] [string] $ReferenceBuild
 )
 
 Set-StrictMode -Version Latest
@@ -24,7 +25,7 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.metri
     foreach ($row in Import-Csv -LiteralPath $file.FullName) {
         if ($row.Scenario -eq 'Smoke') { continue }
         if ($row.Session -notmatch '^[a-zA-Z0-9_-]+$' -or $row.Scenario -notmatch '^[a-zA-Z0-9_-]+$' -or
-            $row.Metric -notmatch '^[a-zA-Z0-9_-]+$' -or $row.Build -notin 'Reference','Rust' -or
+            $row.Metric -notmatch '^[a-zA-Z0-9_-]+$' -or $row.Build -notin 'Reference','Limusic','Rust' -or
             $row.Pair -notmatch '^[1-9][0-9]*$') {
             throw "Invalid run identifier in $($file.Name)."
         }
@@ -44,25 +45,39 @@ $rows = foreach ($file in Get-ChildItem -LiteralPath $Directory -Filter '*.metri
 }
 if (!$rows) { throw 'No non-smoke observations found.' }
 
-foreach ($group in ($rows | Group-Object -Property Session, Scenario, Metric)) {
-    $paired = @(foreach ($pair in ($group.Group | Group-Object -Property Pair | Sort-Object { [int]$_.Name })) {
-        $reference = @($pair.Group | Where-Object Build -EQ Reference)
-        $rust = @($pair.Group | Where-Object Build -EQ Rust)
-        if ($reference.Count -ne 1 -or $rust.Count -ne 1) {
-            throw "Need exactly one measurement per build in $($group.Name), pair $($pair.Name)."
-        }
+# Join within the original observation key first. Two named references can
+# share a Rust observation, but their paired differences must never be pooled.
+$observations = foreach ($pair in ($rows | Group-Object -Property Session, Scenario, Metric, Pair)) {
+    $rust = @($pair.Group | Where-Object Build -EQ Rust)
+    if ($rust.Count -ne 1 -or $pair.Count -lt 2) {
+        throw "Need one Rust measurement and a reference in $($pair.Name)."
+    }
+    foreach ($name in 'Reference','Limusic') {
+        $reference = @($pair.Group | Where-Object Build -EQ $name)
+        if ($reference.Count -gt 1) { throw "Duplicate $name measurement in $($pair.Name)." }
+        if (!$reference.Count -or ($ReferenceBuild -and $name -ne $ReferenceBuild)) { continue }
         [pscustomobject]@{
-            Pair = $pair.Name
+            Session = $rust[0].Session
+            Scenario = $rust[0].Scenario
+            Metric = $rust[0].Metric
+            ReferenceBuild = $name
+            Pair = $rust[0].Pair
             Reference = $reference[0].Value
             Rust = $rust[0].Value
             Difference = $reference[0].Value - $rust[0].Value
         }
-    })
-    $first = $group.Group[0]
+    }
+}
+if (!$observations) { throw "No paired observations for $ReferenceBuild." }
+
+foreach ($group in ($observations | Group-Object -Property Session, Scenario, Metric, ReferenceBuild)) {
+    $paired = @($group.Group | Sort-Object -Property Pair)
+    $first = $paired[0]
     [pscustomobject]@{
         Session = $first.Session
         Scenario = $first.Scenario
         Metric = $first.Metric
+        ReferenceBuild = $first.ReferenceBuild
         Pairs = $paired.Count
         ReferenceMedian = Get-MetrolistQuantile $paired.Reference 0.5
         ReferenceIQR = Get-MetrolistSpread $paired.Reference

@@ -1,4 +1,6 @@
 use crate::{demo, rows::Rows};
+use once_cell::sync::OnceCell;
+use reqwest::blocking::Client;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::{
     cell::RefCell,
@@ -14,6 +16,10 @@ use std::{
 };
 
 type Decoded = (String, Option<Vec<u8>>);
+
+// 64 decoded covers of 128 × 128 RGBA pixels. Active Slint rows may
+// independently retain their image after it leaves this cache.
+const CACHE_ENTRIES: usize = 64;
 
 struct Cached {
     image: Image,
@@ -34,15 +40,11 @@ impl Covers {
         let (load, jobs) = mpsc::sync_channel::<String>(4);
         let jobs = Arc::new(Mutex::new(jobs));
         let (tx, ready) = mpsc::channel();
+        let client = Arc::new(OnceCell::new());
         for _ in 0..2 {
             let (jobs, tx) = (jobs.clone(), tx.clone());
+            let client = client.clone();
             thread::spawn(move || {
-                let client = reqwest::blocking::Client::builder()
-                    .https_only(true)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(7))
-                    .build()
-                    .ok();
                 loop {
                     let Ok(url) = jobs.lock().unwrap().recv() else {
                         break;
@@ -51,7 +53,7 @@ impl Covers {
                         if let Some(i) = url.strip_prefix("art:").and_then(|s| s.parse().ok()) {
                             Some(demo::landscape(i))
                         } else {
-                            client.as_ref().and_then(|client| fetch(client, &url))
+                            fetch(&client, &url)
                         };
                     if tx.send((url, bytes)).is_err() {
                         break;
@@ -128,7 +130,7 @@ impl Covers {
                 })
                 .unwrap_or_default();
             let mut cache = self.cached.borrow_mut();
-            if cache.len() >= 160
+            if cache.len() >= CACHE_ENTRIES
                 && !cache.contains_key(&url)
                 && let Some((key, _)) = cache.iter().min_by_key(|(_, item)| item.used)
             {
@@ -153,7 +155,7 @@ impl Covers {
     }
 }
 
-fn fetch(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
+fn fetch(client: &OnceCell<Client>, url: &str) -> Option<Vec<u8>> {
     let url = reqwest::Url::parse(url).ok()?;
     let host = url.host_str()?;
     if ![".ggpht.com", ".ytimg.com", ".googleusercontent.com"]
@@ -162,6 +164,15 @@ fn fetch(client: &reqwest::blocking::Client, url: &str) -> Option<Vec<u8>> {
     {
         return None;
     }
+    let client = client
+        .get_or_try_init(|| {
+            Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(7))
+                .build()
+        })
+        .ok()?;
     let mut data = Vec::new();
     client
         .get(url)

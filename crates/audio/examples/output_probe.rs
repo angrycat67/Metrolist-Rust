@@ -36,7 +36,7 @@ fn main() -> Result<()> {
     }
     let source = |queue: &Queue| {
         fixtures
-            .join(&queue.current().unwrap().track.id)
+            .join(queue.current().unwrap().track.id.as_str())
             .to_string_lossy()
             .into_owned()
     };

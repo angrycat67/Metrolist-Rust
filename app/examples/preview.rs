@@ -54,9 +54,9 @@ fn main() -> anyhow::Result<()> {
             .map(|(i, t)| {
                 let mut track = t.clone();
                 if i >= samples.len() {
-                    track.id = format!("preview:{i}");
-                    track.title = format!("{} · {}", track.title, i + 1);
-                    track.artwork = format!("art:{i}");
+                    track.id = format!("preview:{i}").into();
+                    track.title = format!("{} · {}", track.title, i + 1).into();
+                    track.artwork = format!("art:{i}").into();
                 }
                 track
             })

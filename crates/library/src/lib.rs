@@ -6,8 +6,8 @@ use std::{collections::HashSet, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use metro_core::{Account, Edit, Library, Playlist, Track};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::{Deserialize, Serialize, Serializer};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
@@ -151,6 +151,18 @@ impl Store {
         queue: Option<&[Track]>,
         recent: Option<&[Track]>,
     ) -> Result<()> {
+        self.save_playback_iter(account, progress, queue.map(|tracks| tracks.iter()), recent)
+    }
+
+    /// Serialize the queue's current ordering directly from borrowed tracks.
+    /// None preserves the stored order, while an empty iterator clears it.
+    pub fn save_playback_iter<'a>(
+        &mut self,
+        account: &Account,
+        progress: &Progress,
+        queue: Option<impl ExactSizeIterator<Item = &'a Track>>,
+        recent: Option<&[Track]>,
+    ) -> Result<()> {
         let key = profile(account)?;
         let tx = self.db.transaction()?;
         let write = |part: &str, bytes: Vec<u8>| {
@@ -158,12 +170,14 @@ impl Store {
                 "INSERT INTO playback(profile, part, payload) VALUES (?, ?, ?)
                  ON CONFLICT(profile, part) DO UPDATE SET payload = excluded.payload
                  WHERE playback.payload <> excluded.payload",
-                params![key, part, bytes],
+                (key.as_str(), part, bytes),
             )
         };
         write("progress", serde_json::to_vec(progress)?)?;
         if let Some(tracks) = queue {
-            write("queue", serde_json::to_vec(tracks)?)?;
+            let mut bytes = Vec::new();
+            serde_json::Serializer::new(&mut bytes).collect_seq(tracks)?;
+            write("queue", bytes)?;
         }
         if let Some(tracks) = recent {
             write("recent", serde_json::to_vec(tracks)?)?;
@@ -192,7 +206,7 @@ impl Store {
         validate(&library)?;
         self.db.execute(
             "INSERT OR IGNORE INTO snapshots(profile, library) VALUES (?, ?)",
-            params![profile(account)?, serde_json::to_vec(&library)?],
+            (profile(account)?, encode_snapshot(library)?),
         )?;
         Ok(())
     }
@@ -210,7 +224,7 @@ impl Store {
         let mut library = snapshot(&tx, &key)?;
         check_edit(&library, &edit)?;
         project(&mut library, &edit);
-        save_snapshot(&tx, &key, &library)?;
+        save_snapshot(&tx, &key, library)?;
         tx.commit()?;
         Ok(())
     }
@@ -349,7 +363,7 @@ impl Store {
                 update(&tx, &key, change)?;
             }
         }
-        save_snapshot(&tx, &key, &library)?;
+        save_snapshot(&tx, &key, library)?;
         tx.commit()?;
         Ok(())
     }
@@ -455,25 +469,27 @@ fn profile(account: &Account) -> Result<String> {
 }
 
 fn snapshot(db: &Connection, key: &str) -> Result<Library> {
-    let bytes: Option<Vec<u8>> = db
-        .query_row(
-            "SELECT library FROM snapshots WHERE profile = ?",
-            [key],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(match bytes {
-        Some(bytes) => serde_json::from_slice(&bytes)?,
-        None => Library::default(),
-    })
+    let mut stmt = db.prepare("SELECT library FROM snapshots WHERE profile = ?")?;
+    let mut rows = stmt.query([key])?;
+    let Some(row) = rows.next()? else {
+        return Ok(Library::default());
+    };
+    // Borrow SQLite's buffer while the row is live. Only the decoded library
+    // needs to outlive the query.
+    Ok(serde_json::from_slice(row.get_ref(0)?.as_blob()?)?)
 }
 
-fn save_snapshot(db: &Connection, key: &str, library: &Library) -> Result<()> {
+fn encode_snapshot(library: Library) -> serde_json::Result<Vec<u8>> {
+    // Release the decoded tracks before SQLite binds its own copy of the JSON.
+    serde_json::to_vec(&library)
+}
+
+fn save_snapshot(db: &Connection, key: &str, library: Library) -> Result<()> {
     db.execute(
         "INSERT INTO snapshots(profile, library) VALUES (?, ?)
          ON CONFLICT(profile) DO UPDATE SET library = excluded.library
          WHERE snapshots.library <> excluded.library",
-        params![key, serde_json::to_vec(library)?],
+        (key, encode_snapshot(library)?),
     )?;
     Ok(())
 }
@@ -918,6 +934,52 @@ mod tests {
     }
 
     #[test]
+    fn large_snapshot_and_borrowed_queue_survive_a_local_rewrite() -> Result<()> {
+        let user = account();
+        let mut db = Store::open(":memory:")?;
+        let mut library = list();
+        library.songs = (0..1024)
+            .map(|i| Track {
+                id: format!("song-{i}").into(),
+                title: format!("夜の散歩 \"{i}\"").into(),
+                artwork: format!("https://example.invalid/albums/{i}/artwork.jpg").into(),
+                ..Track::default()
+            })
+            .collect();
+        db.refresh(&user, library)?;
+        let songs = db.view(&user)?.library.songs;
+        assert_eq!(songs.len(), 1024);
+        let progress = Progress {
+            index: Some(1023),
+            ..Default::default()
+        };
+        db.save_playback_iter(&user, &progress, Some(songs.iter().rev()), None)?;
+        db.apply_local(&user, rename("Night Drive"))?;
+        let restored = db.view(&user)?.library;
+        assert_eq!(restored.playlists[0].title, "Night Drive");
+        assert_eq!(restored.songs, songs);
+        let playback = db.playback(&user)?;
+        assert_eq!(playback.progress, progress);
+        assert!(playback.queue.iter().eq(songs.iter().rev()));
+        Ok(())
+    }
+
+    #[test]
+    fn truncated_snapshot_is_not_treated_as_an_empty_profile() -> Result<()> {
+        let user = account();
+        let mut db = Store::open(":memory:")?;
+        assert_eq!(db.view(&user)?.library, Library::default());
+        db.seed(&user, list())?;
+        db.db.execute(
+            "UPDATE snapshots SET library = substr(library, 1, length(library) - 1)",
+            [],
+        )?;
+        assert!(db.view(&user).is_err());
+        assert!(db.apply_local(&user, like()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn restored_queue_preserves_the_second_copy_and_isolated_history() -> Result<()> {
         let path = std::env::temp_dir().join(format!(
             "metro-playback-{}-{}.db",
@@ -1182,7 +1244,7 @@ mod tests {
             ..Default::default()
         };
         let huge = Track {
-            title: "x".repeat(100_000),
+            title: "x".repeat(100_000).into(),
             ..song()
         };
         assert!(

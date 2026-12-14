@@ -77,7 +77,7 @@ impl Service {
         sender: Sender<Message>,
     ) -> Result<(Self, Playback)> {
         let mut store = Store::open(folder.join("library.sqlite3"))?;
-        if user == demo::local() {
+        if &user == demo::local() {
             store.seed(&user, demo::library())?;
         }
         let playback = store.playback(&user).unwrap_or_else(|err| {
@@ -106,22 +106,18 @@ impl Service {
                 if let Command::Save(progress, queue, recent) = cmd {
                     // Keep failed changes for the next checkpoint. A position-only
                     // write must never attach a new index to an older ordering.
-                    if let Some(queue) = queue {
-                        unsaved_queue = Some(
-                            queue
-                                .entries()
-                                .iter()
-                                .map(|q| q.track.clone())
-                                .collect::<Vec<_>>(),
-                        );
+                    if queue.is_some() {
+                        unsaved_queue = queue;
                     }
                     if recent.is_some() {
                         unsaved_recent = recent;
                     }
-                    match store.save_playback(
+                    match store.save_playback_iter(
                         &user,
                         &progress,
-                        unsaved_queue.as_deref(),
+                        unsaved_queue
+                            .as_ref()
+                            .map(|q| q.entries().iter().map(|entry| &entry.track)),
                         unsaved_recent.as_deref(),
                     ) {
                         Ok(()) => {
@@ -160,7 +156,7 @@ impl Service {
 
     pub fn login(&self) {
         let (folder, tx) = (self.folder.clone(), self.sender.clone());
-        let expected = (self.user != demo::local()).then(|| self.user.clone());
+        let expected = (&self.user != demo::local()).then(|| self.user.clone());
         thread::spawn(move || {
             let result = (|| {
                 let Some(credentials) = metro_platform::sign_in(&folder)? else {
@@ -168,7 +164,7 @@ impl Service {
                 };
                 let client = Youtube::new(Some(credentials.clone()))?;
                 let account = client.account()?;
-                ensure!(account != demo::local(), "Invalid account");
+                ensure!(&account != demo::local(), "Invalid account");
                 ensure!(
                     expected.as_ref().is_none_or(|user| user == &account),
                     "Choose the original account and channel to resume sync. Sign out first to switch profiles."
@@ -226,7 +222,7 @@ impl Service {
             self.folder.clone(),
             self.youtube.request_scope(),
             self.sender.clone(),
-            self.user == demo::local(),
+            &self.user == demo::local(),
         );
         self.resolving = Some(client.clone());
         thread::spawn(move || {
@@ -282,17 +278,17 @@ impl Service {
 
 fn update(store: &mut Store, user: &Account, cmd: Command) -> Result<()> {
     match cmd {
-        Command::Edit(edit) if user == &demo::local() => store.apply_local(user, edit),
+        Command::Edit(edit) if user == demo::local() => store.apply_local(user, edit),
         Command::Edit(edit) => store.apply(user, edit),
         Command::Retry(id) => store.retry(user, id),
         Command::Discard(id) => store.discard(user, id),
         Command::Import(paths) => {
-            ensure!(*user == demo::local(), "Open files in the local profile.");
+            ensure!(user == demo::local(), "Open files in the local profile.");
             let mut library = store.view(user)?.library;
             let mut known: HashSet<_> = library.songs.iter().map(|t| t.id.clone()).collect();
             let mut imported = Vec::new();
             for path in paths {
-                let id = format!("file:{}", path.display());
+                let id = metro_core::TrackId::from(format!("file:{}", path.display()));
                 if !path.is_file() || !known.insert(id.clone()) {
                     continue;
                 }
@@ -319,7 +315,7 @@ fn update(store: &mut Store, user: &Account, cmd: Command) -> Result<()> {
 
 fn sync(folder: &Path, user: &Account, client: &Youtube, cancel: &AtomicBool) -> Result<()> {
     ensure!(
-        *user != demo::local() && client.account()? == *user,
+        user != demo::local() && client.account()? == *user,
         Error::Unauthorized
     );
     let mut store = Store::open(folder.join("library.sqlite3"))?;

@@ -7,6 +7,7 @@ pub use player::AudioFormat;
 
 use auth::Session;
 use metro_core::{Account, Edit, Entry, Library, Playlist, Track};
+use once_cell::sync::OnceCell;
 use player::Profile;
 use reqwest::{
     blocking::Client,
@@ -60,7 +61,7 @@ impl std::error::Error for Error {}
 /// and verified identity. Construct a new instance when changing accounts.
 #[derive(Clone)]
 pub struct Youtube {
-    client: Client,
+    client: Arc<OnceCell<Client>>,
     session: Option<Arc<Session>>,
     visitor: Arc<OnceLock<String>>,
     verified: Arc<OnceLock<Account>>,
@@ -71,21 +72,29 @@ pub struct Youtube {
 impl Youtube {
     pub fn new(cookie: Option<String>) -> Result<Self> {
         let session = cookie.map(Session::parse).transpose()?.map(Arc::new);
-        let client = Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(6))
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| Error::Network)?;
         Ok(Self {
-            client,
+            client: Arc::default(),
             session,
             visitor: Arc::default(),
             verified: Arc::default(),
             cancelled: Arc::default(),
             locale: sys_locale::get_locale(),
+        })
+    }
+
+    // Local playback needs no HTTP runtime. All request scopes for this
+    // account share the first successful initialization on a worker thread.
+    fn client(&self) -> Result<&Client> {
+        self.active()?;
+        self.client.get_or_try_init(|| {
+            Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .connect_timeout(Duration::from_secs(6))
+                .timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|_| Error::Network)
         })
     }
 
@@ -138,7 +147,7 @@ impl Youtube {
         let mut context = json!({"client":client, "request":{"useSsl":true}});
         let origin = profile.origin();
         let mut request = self
-            .client
+            .client()?
             .post(format!("{origin}/youtubei/v1/{path}?prettyPrint=false"))
             .header(ORIGIN, origin)
             .header("X-Origin", origin)
@@ -403,4 +412,21 @@ fn mutation(edit: &Edit) -> Result<(&'static str, Value)> {
         "browse/edit_playlist",
         json!({"playlistId": id, "actions": [action]}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_client_is_lazy_and_shared_across_request_scopes() -> Result<()> {
+        let youtube = Youtube::new(None)?;
+        let cancelled = youtube.request_scope();
+        cancelled.cancel();
+        assert!(matches!(cancelled.client(), Err(Error::Cancelled)));
+        assert!(youtube.client.get().is_none());
+        let request = youtube.request_scope();
+        assert!(std::ptr::eq(request.client()?, youtube.client()?));
+        Ok(())
+    }
 }

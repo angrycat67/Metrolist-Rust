@@ -162,12 +162,12 @@ pub(crate) fn track(row: &Value) -> Result<Track> {
         album = text(flex(row, 2));
     }
     Ok(Track {
-        id: id.to_owned(),
-        title: title(row)?,
-        artist: artists.join(", "),
-        album,
+        id: id.into(),
+        title: title(row)?.into(),
+        artist: artists.join(", ").into(),
+        album: album.into(),
         duration: length.unwrap_or_default(),
-        artwork: artwork(row),
+        artwork: artwork(row).into(),
     })
 }
 

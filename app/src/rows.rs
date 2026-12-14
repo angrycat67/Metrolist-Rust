@@ -2,7 +2,7 @@
 //! so navigation and playback never need a second copy of the whole library.
 use crate::{Row, artwork::Covers};
 use metro_audio::Queue;
-use metro_core::{Edit, Library, Track};
+use metro_core::{Edit, Library, Track, TrackId};
 use metro_library::{Pending, View};
 use slint::{Model, ModelNotify, ModelTracker};
 use std::{
@@ -16,8 +16,8 @@ use std::{
 pub struct Catalog {
     pub library: Library,
     pub edits: Vec<Pending>,
-    pub liked: HashSet<String>,
-    pending: HashSet<String>,
+    pub liked: HashSet<TrackId>,
+    pending: HashSet<TrackId>,
     pending_lists: HashSet<String>,
 }
 

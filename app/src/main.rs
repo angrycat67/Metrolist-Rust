@@ -42,7 +42,7 @@ fn run() -> Result<()> {
             if session.is_err() {
                 warning = Some("Could not restore your session. Please sign in again.");
             }
-            (demo::local(), Youtube::new(None)?)
+            (demo::local().clone(), Youtube::new(None)?)
         }
     };
     let mut app = State::new(folder, user, client)?;

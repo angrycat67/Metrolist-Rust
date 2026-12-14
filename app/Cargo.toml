@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+once_cell.workspace = true
 metro-core.workspace = true
 metro-youtube = { path = "../crates/youtube" }
 metro-library = { path = "../crates/library" }

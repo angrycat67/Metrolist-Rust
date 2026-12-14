@@ -18,6 +18,8 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - name: Verify process sampling and paired benchmark calculations
+        run: ./benchmarks/Test-Collectors.ps1
       - name: Install the Windows Rust toolchain
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt
       - run: cargo fmt --all --check

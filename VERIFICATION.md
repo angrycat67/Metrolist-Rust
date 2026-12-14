@@ -2,7 +2,31 @@
 
 **Experimental build 0.1.0 · 14 December 2026.** This is a local development build. No binary publication, signing, account mutation or performance qualification took place.
 
-## Standalone workspace, 14 December
+## Memory and audio checks, 14 December
+
+The Windows x64 GNU build passed Rustfmt, strict Clippy, 30 offline tests and release packaging. The six new tests cover shared track fields, on-demand HTTP initialization, a large queue round trip, malformed snapshot detection, and two audio output cases. Both Windows PowerShell 5.1 and PowerShell 7.7 passed the synthetic process and comparison checks.
+
+- The [large-library generator](crates/library/examples/seed_profile.rs) produced the same SQLite library, queue, history and playback payloads as the previous data model. The test used a fresh profile for each launch.
+- The decoder output probe exercised AAC and Opus at zero gain with pause, seek, resume and rapid skips. Both codecs reported zero underruns after the backward seek. All nine synthesized WAV files matched the previous generator byte for byte after switching to a three-second mixing buffer.
+- The off-screen library and queue matched both checked-in screenshots. The renderer also completed a 50,000-song library and queue with artwork.
+- The cover cache now holds at most 64 decoded 128 × 128 RGBA images, or 4 MiB of pixel data. Visible rows, decoding buffers and other allocations are separate from this limit.
+
+### Local memory observations
+
+These short Windows x64 GNU runs compare the previous [standalone build](https://github.com/angrycat67/Metrolist-Rust/commit/1439b304d28a7078d189fd4f3d17913525ecfa22) with the updated client. Both used isolated local profiles, no sign-in and paused playback. Each run waited 4.5 seconds after the process reached input idle. Values are the mean private working set of the main process in MiB, sampled through Windows performance counters over 8–11 seconds.
+
+| Workload | Previous | Updated | Readings per build |
+| --- | ---: | ---: | ---: |
+| 50,000 songs and 50,000 queue entries, previous first | 75.64 | 61.30 | 8 |
+| Same profile, updated first | 87.05 | 61.28 | 8 |
+| Same profile, previous first | 75.23 | 61.23 | 10 |
+| Fresh nine-song library | 47.95 | 47.50 | 8 |
+
+Median memory across the three large-profile runs was **75.64 MiB before and 61.28 MiB after**, about 19% lower. A preliminary pair at 79.49 and 64.73 MiB was repeated because only one updated reading came back. The short sample-library run showed little change. CPU readings were noisy, so the results do not establish a CPU improvement.
+
+The synthetic entries have short names and generated artwork. These checks do not cover sustained streaming, account sync, real album artwork or other apps. A comparison against Metrolist and Limusic still needs [matched listening sessions](benchmarks/README.md).
+
+## Initial standalone workspace, 14 December
 
 The independent Windows x64 GNU workspace passed Rustfmt, Clippy with warnings treated as errors, all 24 offline tests and a locked release build. The code, Slint interface, artwork and audio fixtures live in this repository. The [Windows workflow](https://github.com/angrycat67/Metrolist-Rust/actions/workflows/windows.yml) checks the MSVC build separately.
 
@@ -69,6 +93,6 @@ Use an authorized test account and disposable playlist. Validate changes through
 
 ## Performance status
 
-**Unverified.** A checksum-verified reference app started in an isolated portable folder. A single startup observation reached Windows input idle after 1,251 ms. Main-process private bytes were 413,884,416 about six seconds later. That metric excludes helpers and includes nonresident allocations. The reference profile was empty. Those numbers cannot establish library readiness, steady playback memory, frame pacing or a gain.
+**Cross-app comparison pending.** A checksum-verified reference app started in an isolated portable folder. A single startup observation reached Windows input idle after 1,251 ms. Main-process private bytes were 413,884,416 about six seconds later. That metric excludes helpers and includes nonresident allocations. The reference profile was empty. Those numbers cannot establish library readiness, steady playback memory, frame pacing or a gain.
 
-Use the [paired measurement protocol](benchmarks/README.md) on matching account state, audio and display settings before deciding whether to release. Record startup to a selectable song, playback private working set across helpers, frame timing, CPU, audio onset, transitions and battery behavior. Repeat in a separate session and retain raw results. No speed, efficiency or smoothness improvement has been established.
+Use the [paired measurement protocol](benchmarks/README.md) on matching account state, audio and display settings before deciding whether to release. Record startup to a selectable song, playback private working set across helpers, frame timing, CPU, audio onset, transitions and battery behavior. Repeat in a separate session and retain raw results.

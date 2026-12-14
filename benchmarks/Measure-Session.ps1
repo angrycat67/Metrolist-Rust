@@ -2,13 +2,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ValidateRange(1,2147483647)] [int] $RootProcessId,
-    [Parameter(Mandatory)] [ValidateSet('Reference','Rust')] [string] $Build,
+    [Parameter(Mandatory)] [ValidateSet('Reference','Limusic','Rust')] [string] $Build,
     [Parameter(Mandatory)] [ValidatePattern('^[a-zA-Z0-9_-]+$')] [string] $Session,
     [Parameter(Mandatory)] [ValidateRange(1,99999)] [int] $Pair,
     [Parameter(Mandatory)] [ValidateSet('Idle','Playback','Smoke')] [string] $Scenario,
     [ValidateRange(1,86400)] [int] $Seconds = 600,
     [ValidateRange(1,60)] [int] $IntervalSeconds = 5,
-    [string] $Directory = (Join-Path $PSScriptRoot 'runs')
+    [string] $Directory = (Join-Path $PSScriptRoot 'runs'),
+    # Include only detached helpers dedicated to this run. Shared hosts need a separate trace.
+    [ValidateRange(1,2147483647)] [int[]] $AdditionalRootProcessId = @()
 )
 
 Set-StrictMode -Version Latest
@@ -20,6 +22,7 @@ if ($Scenario -eq 'Playback' -and $Seconds -lt 600) {
     throw 'Use at least 600 seconds for playback or use Smoke for a collector check.'
 }
 if ($IntervalSeconds -gt $Seconds) { throw 'Interval exceeds the observation window.' }
+$roots = @($RootProcessId) + $AdditionalRootProcessId
 $null = New-Item -ItemType Directory -Force -Path $Directory
 $prefix = Join-Path $Directory "$Session-$Scenario-$Pair-$Build"
 $raw = "$prefix.samples.csv"
@@ -29,15 +32,21 @@ if ((Test-Path -LiteralPath $raw) -or (Test-Path -LiteralPath $metrics)) {
 }
 
 function Read-MetrolistTree {
-    # One process inventory per sample. Exclude reused parent PIDs by start time.
-    $processes = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime
-    $root = $processes | Where-Object ProcessId -EQ $RootProcessId
-    if (!$root) { throw "PID $RootProcessId exited or is unavailable." }
-    $members = @{ $RootProcessId = $root }
+    # A helper supplied explicitly may already be a descendant. Count each PID once.
+    $processes = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate,KernelModeTime,UserModeTime
+    $members = @{}
+    foreach ($number in $roots) {
+        $root = $processes | Where-Object ProcessId -EQ $number
+        if (!$root -or $null -eq $root.CreationDate) { throw "Root PID $number exited or is unavailable." }
+        $members[$number] = $root
+    }
     do {
         $count = $members.Count
         foreach ($child in $processes) {
             $parent = $members[[int]$child.ParentProcessId]
+            if ($parent -and $null -eq $child.CreationDate) {
+                throw "Cannot determine start time of child PID $($child.ProcessId). Discard this run."
+            }
             if ($parent -and $child.CreationDate -ge $parent.CreationDate) {
                 $members[[int]$child.ProcessId] = $child
             }
@@ -57,6 +66,8 @@ function Read-MetrolistTree {
         [pscustomobject]@{
             ProcessId = $number
             Parent = [int]$p.ParentProcessId
+            ProcessName = $p.Name
+            SuppliedRoot = $number -in $roots
             Created = $p.CreationDate.ToUniversalTime().Ticks
             PrivateBytesResident = [long]$memory[$number]
             CpuTicks = [long]$p.UserModeTime + [long]$p.KernelModeTime
