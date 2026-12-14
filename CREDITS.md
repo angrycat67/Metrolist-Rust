@@ -1,10 +1,10 @@
 # Credits and sources
 
+Metrolist Rust is an independent Rust and Slint desktop project maintained by [angrycat67](https://github.com/angrycat67). Source code and development history are available in the [Metrolist-Rust repository](https://github.com/angrycat67/Metrolist-Rust).
+
 ## Metrolist
 
 Thank you to the [Metrolist team](https://github.com/MetrolistGroup/Metrolist) and [everyone who contributed to the original project](https://github.com/MetrolistGroup/Metrolist/graphs/contributors). Metrolist inspired the library, player, queue and playlist design. The original project also supplied the artwork, icon paths and synthesized audio fixtures described below.
-
-On 14 December 2026, [angrycat67](https://github.com/angrycat67) separated the [Rust desktop implementation](https://github.com/angrycat67/Metrolist-Fork/tree/ea5154e806a4f61ae0356d8df54d6321aad2bfc4/desktop-rust) from a development fork based on [Metrolist at `8d437c7`](https://github.com/MetrolistGroup/Metrolist/tree/8d437c7da00713286edada215d6b93e4e9646516). The standalone project uses Rust and Slint for the Windows client, with its own playback engine, SQLite library, sync logic and Windows integration. Its build, resource paths, tests and packaging now work from the Cargo workspace root.
 
 Metrolist Rust retains the [GNU General Public License version 3](LICENSE) (GPL-3.0-only). This independent project has no affiliation with, funding from, authorization from or endorsement by MetrolistGroup, YouTube, Google LLC, MetroList MLS or their affiliates. Trademarks and service marks belong to their respective owners.
 

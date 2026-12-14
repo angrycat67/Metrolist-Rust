@@ -38,11 +38,11 @@ The synthetic entries have short names and generated artwork. These checks do no
 
 The independent Windows x64 GNU workspace passed Rustfmt, Clippy with warnings treated as errors, all 24 offline tests and a locked release build. The code, Slint interface, artwork and audio fixtures live in this repository. The [Windows workflow](https://github.com/angrycat67/Metrolist-Rust/actions/workflows/windows.yml) checks the MSVC build separately.
 
-The following observations come from the [earlier development branch](https://github.com/angrycat67/Metrolist-Fork/tree/ea5154e806a4f61ae0356d8df54d6321aad2bfc4/desktop-rust) before extraction. Live playback and account checks are separate from the offline test suite.
+The following observations come from builds that preceded the [initial standalone commit](https://github.com/angrycat67/Metrolist-Rust/commit/1439b304d28a7078d189fd4f3d17913525ecfa22). Live playback and account checks are separate from the offline test suite.
 
 ## Recovery and large libraries, 14 December
 
-The Windows GNU release passed 24 offline tests on the branch based on `8d437c7da00713286edada215d6b93e4e9646516`. The earlier runs below describe the builds from 13 December.
+The Windows GNU release passed 24 offline tests during development based on [Metrolist at `8d437c7`](https://github.com/MetrolistGroup/Metrolist/commit/8d437c7da00713286edada215d6b93e4e9646516). The earlier runs below describe the builds from 13 December.
 
 - The loopback server broke two consecutive responses. Playback recovered the expected bytes and sought outside the buffer. A separate truncated AAC fixture produced an error instead of a normal track end. The Windows output probe exercised both codecs at zero gain, including resume, seek and rapid skips. Physical device loss still needs a manual test.
 - SQLite regression cases reproduced a stale first read after reversing an in-flight like or rename, loss of playlist edit access and multiple possible matches for an undone addition. All three failed before the fixes and passed afterwards. The journal still uses two complete reads as its grace period for delayed writes.

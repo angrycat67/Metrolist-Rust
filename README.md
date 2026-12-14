@@ -4,7 +4,7 @@
 
 This experimental **Windows x64** client plays local music and YouTube Music streams. You can search your library, edit playlists, and pick up where you left off. Local playback works without an account. Signed-in sync is experimental, and [comparative performance is still unverified](VERIFICATION.md#performance-status).
 
-Credit for the original app, design and artwork goes to the [Metrolist team and contributors](https://github.com/MetrolistGroup/Metrolist/graphs/contributors). This project is maintained independently. See [credits and asset sources](CREDITS.md).
+Maintained by [angrycat67](https://github.com/angrycat67). The original app, design and artwork are credited to the [Metrolist team and contributors](https://github.com/MetrolistGroup/Metrolist/graphs/contributors). See the [full credits and asset sources](CREDITS.md).
 
 ![Metrolist Rust showing the local sample library](screenshots/library.png)
 
