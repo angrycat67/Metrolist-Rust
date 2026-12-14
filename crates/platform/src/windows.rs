@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     path::Path,
     ptr,
     time::{Duration, Instant},
@@ -71,22 +72,63 @@ pub(super) fn protect(mut input: Vec<u8>, seal: bool) -> Result<Vec<u8>> {
 }
 
 const MUSIC: &str = "https://music.youtube.com/";
+const YOUTUBE: &str = "https://www.youtube.com/";
+const AUTH_COOKIES: [&str; 3] = ["SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"];
+
+fn login_url(url: &str) -> bool {
+    [
+        "https://accounts.google.com/",
+        "https://accounts.youtube.com/",
+        MUSIC,
+        YOUTUBE,
+        "https://consent.youtube.com/",
+        "https://consent.google.com/",
+    ]
+    .iter()
+    .any(|origin| url.starts_with(origin))
+}
+
 const SNAPSHOT: &str = r#"(() => {
     if (location.origin !== 'https://music.youtube.com') return null;
-    const cfg = window.ytcfg?.data_ || {};
-    const yt = window.yt?.config_ || {};
-    const index = yt.SESSION_INDEX ?? cfg.SESSION_INDEX;
+    const cfg = key => window.ytcfg?.get?.(key) ?? window.ytcfg?.data_?.[key] ?? window.yt?.config_?.[key];
+    const signedIn = cfg('LOGGED_IN') ?? cfg('IS_SIGNED_IN');
+    const index = cfg('SESSION_INDEX') ?? new URL(location.href).searchParams.get('authuser');
     return {
-        visitorData: yt.VISITOR_DATA || cfg.VISITOR_DATA,
+        signedIn,
+        visitorData: cfg('VISITOR_DATA') || cfg('INNERTUBE_CONTEXT')?.client?.visitorData,
         authUser: index == null ? null : String(index),
-        dataSyncId: yt.DATASYNC_ID || cfg.DATASYNC_ID,
-        delegatedSessionId: yt.DELEGATED_SESSION_ID || cfg.DELEGATED_SESSION_ID
+        dataSyncId: cfg('DATASYNC_ID'),
+        delegatedSessionId: cfg('DELEGATED_SESSION_ID')
     };
 })()"#;
 
+fn login_snapshot(snapshot: &str) -> Option<Value> {
+    let mut data: Value = serde_json::from_str(snapshot).ok()?;
+    let signed_in = data["signedIn"].as_bool();
+    if signed_in == Some(false) || !data.is_object() {
+        return None;
+    }
+    match data["authUser"].as_str() {
+        Some(index) => {
+            index.parse::<u32>().ok()?;
+        }
+        // An explicitly signed-in page can omit the default account index.
+        None if data["authUser"].is_null() && signed_in == Some(true) => {
+            data["authUser"] = json!(0);
+        }
+        None => return None,
+    }
+    Some(data)
+}
+
+enum LoginEvent {
+    Snapshot(String),
+    Navigate(String),
+}
+
 /// Runs on a dedicated thread. Only this temporary window uses WebView2.
 pub fn sign_in(folder: &Path) -> Result<Option<String>> {
-    let mut events = EventLoopBuilder::<String>::with_user_event()
+    let mut events = EventLoopBuilder::<LoginEvent>::with_user_event()
         .with_any_thread(true)
         .build();
     let proxy = events.create_proxy();
@@ -98,29 +140,26 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
         .with_inner_size(tao::dpi::LogicalSize::new(540., 740.))
         .build(&events)?;
     let mut context = WebContext::new(Some(folder.join("Login")));
+    let popup = proxy.clone();
     let web = WebViewBuilder::new_with_web_context(&mut context)
         .with_incognito(true)
         .with_devtools(false)
-        .with_navigation_handler(|url| {
-            [
-                "https://accounts.google.com/",
-                MUSIC,
-                "https://www.youtube.com/",
-                "https://consent.youtube.com/",
-                "https://consent.google.com/",
-            ]
-            .iter()
-            .any(|origin| url.starts_with(origin))
+        .with_navigation_handler(|url| login_url(&url))
+        .with_new_window_req_handler(move |url, _| {
+            if login_url(&url) {
+                let _ = popup.send_event(LoginEvent::Navigate(url));
+            }
+            NewWindowResponse::Deny
         })
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
         .with_url(
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F",
         )
         .build(&window)
         .context("Sign-in requires the Microsoft Edge WebView2 Runtime")?;
-    let mut result = None;
+    let mut result = Ok(None);
     let mut next = Instant::now();
+    let mut returned_at = None;
     let on_music = || web.url().is_ok_and(|s| s.starts_with(MUSIC));
     events.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(next);
@@ -128,52 +167,89 @@ pub fn sign_in(folder: &Path) -> Result<Option<String>> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *flow = ControlFlow::Exit,
+            } => {
+                if returned_at.is_some() {
+                    result = Err(anyhow::anyhow!(
+                        "Google sign-in closed before YouTube Music returned a session. Try an existing token."
+                    ));
+                }
+                *flow = ControlFlow::Exit;
+            }
             Event::MainEventsCleared if Instant::now() >= next => {
                 next = Instant::now() + Duration::from_millis(850);
                 *flow = ControlFlow::WaitUntil(next);
                 if on_music() {
+                    let start = returned_at.get_or_insert_with(Instant::now);
+                    if start.elapsed() >= Duration::from_secs(60) {
+                        result = Err(anyhow::anyhow!(
+                            "YouTube Music did not return a session after sign-in. You can retry or use a token."
+                        ));
+                        *flow = ControlFlow::Exit;
+                        return;
+                    }
                     let proxy = proxy.clone();
                     let _ = web.evaluate_script_with_callback(SNAPSHOT, move |snapshot| {
-                        let _ = proxy.send_event(snapshot);
+                        let _ = proxy.send_event(LoginEvent::Snapshot(snapshot));
                     });
+                } else {
+                    returned_at = None;
                 }
             }
-            Event::UserEvent(snapshot) if on_music() => {
-                let Ok(mut data) = serde_json::from_str::<Value>(&snapshot) else {
+            Event::UserEvent(LoginEvent::Navigate(url)) => {
+                let _ = web.load_url(&url);
+            }
+            Event::UserEvent(LoginEvent::Snapshot(snapshot)) if on_music() => {
+                let Some(mut data) = login_snapshot(&snapshot) else {
                     return;
                 };
-                if data["visitorData"].as_str().is_none_or(str::is_empty)
-                    || data["authUser"]
-                        .as_str()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .is_none()
-                {
-                    return;
+                // Music-host cookies take precedence over cookies scoped to YouTube.
+                let mut cookies = BTreeMap::new();
+                for host in [YOUTUBE, MUSIC] {
+                    let Ok(scoped) = web.cookies_for_url(host) else {
+                        return;
+                    };
+                    for cookie in scoped {
+                        if !cookie.value().is_empty() {
+                            cookies.insert(cookie.name().to_owned(), cookie.value().to_owned());
+                        }
+                    }
                 }
-                let Ok(cookies) = web.cookies_for_url(MUSIC) else {
-                    return;
-                };
-                if !cookies.iter().any(|c| {
-                    matches!(
-                        c.name(),
-                        "SAPISID" | "__Secure-3PAPISID" | "__Secure-1PAPISID"
-                    ) && !c.value().is_empty()
-                }) {
+                if !on_music() || !AUTH_COOKIES.iter().any(|name| cookies.contains_key(*name)) {
                     return;
                 }
                 data["cookie"] = json!(
                     cookies
-                        .iter()
-                        .map(|c| format!("{}={}", c.name(), c.value()))
+                        .into_iter()
+                        .map(|(name, value)| format!("{name}={value}"))
                         .collect::<Vec<_>>()
                         .join("; ")
                 );
-                result = Some(data.to_string());
+                result = Ok(Some(data.to_string()));
                 *flow = ControlFlow::Exit;
             }
             _ => (),
         }
     });
-    Ok(result)
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_waits_for_login_and_accepts_a_missing_visitor() {
+        assert!(login_snapshot("null").is_none());
+        assert!(login_snapshot(r#"{"signedIn":false,"authUser":"0"}"#).is_none());
+        assert!(login_snapshot(r#"{"visitorData":"waiting"}"#).is_none());
+        assert_eq!(
+            login_snapshot(r#"{"authUser":"2"}"#).unwrap()["authUser"],
+            "2"
+        );
+        assert_eq!(
+            login_snapshot(r#"{"signedIn":true}"#).unwrap()["authUser"],
+            0
+        );
+        assert!(login_snapshot(r#"{"signedIn":true,"authUser":"bad"}"#).is_none());
+    }
 }

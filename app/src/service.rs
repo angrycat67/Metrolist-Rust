@@ -1,5 +1,5 @@
 use crate::{demo, rows::Catalog};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use metro_audio::Queue;
 use metro_core::{Account, Edit, Manage, Track};
 use metro_library::{Playback, Progress, Store};
@@ -161,16 +161,29 @@ impl Service {
         }
     }
 
-    pub fn login(&self) {
+    pub fn login(&self, token: Option<String>) {
         let (folder, tx) = (self.folder.clone(), self.sender.clone());
         let expected = (&self.user != demo::local()).then(|| self.user.clone());
         thread::spawn(move || {
             let result = (|| {
-                let Some(credentials) = metro_platform::sign_in(&folder)? else {
+                let credentials = match token {
+                    Some(pasted) => Some(pasted),
+                    None => metro_platform::sign_in(&folder)?,
+                };
+                let Some(credentials) = credentials else {
                     return Ok(None);
                 };
-                let client = Youtube::new(Some(credentials.clone()))?;
-                let account = client.account()?;
+                let client = Youtube::new(Some(credentials.clone()))
+                    .context("The session is missing a valid YouTube Music sign-in cookie.")?;
+                let account = client.account().map_err(|error| match error {
+                    Error::Unauthorized => anyhow::anyhow!(
+                        "YouTube Music rejected the session. Sign in again or paste a fresh token."
+                    ),
+                    Error::Incomplete => anyhow::anyhow!(
+                        "YouTube Music could not verify the active channel. Select your channel and try again."
+                    ),
+                    other => other.into(),
+                })?;
                 ensure!(&account != demo::local(), "Invalid account");
                 ensure!(
                     expected.as_ref().is_none_or(|user| user == &account),

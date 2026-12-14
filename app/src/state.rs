@@ -182,6 +182,22 @@ impl State {
         self.hide_notice = Some(Instant::now() + Duration::from_secs(5));
     }
 
+    pub fn login_token(&mut self, ui: &AppWindow, token: &str) {
+        if self.login || self.signed_in() && !self.expired {
+            return;
+        }
+        match crate::login::token_credentials(token) {
+            Ok(credentials) => {
+                ui.set_auth_error(Default::default());
+                ui.set_dialog(0);
+                self.login = true;
+                self.service.login(Some(credentials));
+                self.status(ui);
+            }
+            Err(error) => ui.set_auth_error(error.to_string().into()),
+        }
+    }
+
     fn status(&self, ui: &AppWindow) {
         let n = self.view.edits.len();
         ui.set_busy(self.syncing || self.login);
@@ -535,7 +551,8 @@ impl State {
                 if self.signed_in() && action == Action::Account {
                     self.service.sign_out();
                 } else {
-                    self.service.login();
+                    ui.set_auth_error(Default::default());
+                    self.service.login(None);
                 }
                 self.status(ui);
             }
@@ -905,8 +922,14 @@ impl State {
             Message::Session(result) => {
                 self.login = false;
                 self.status(ui);
-                let Some((user, client)) = result? else {
-                    return Ok(());
+                let (user, client) = match result {
+                    Ok(Some(session)) => session,
+                    Ok(None) => return Ok(()),
+                    Err(error) => {
+                        ui.set_auth_error(error.to_string().into());
+                        ui.set_dialog(3);
+                        return Ok(());
+                    }
                 };
                 if user == self.service.user {
                     // An expired session can be renewed without replacing the

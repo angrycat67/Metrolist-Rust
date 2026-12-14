@@ -2,6 +2,7 @@
 
 mod artwork;
 mod demo;
+mod login;
 mod lyrics;
 mod rows;
 mod service;
@@ -80,6 +81,13 @@ fn run() -> Result<()> {
     ui.on_rename(move |name| {
         if let Some(window) = weak.upgrade() {
             app.borrow_mut().rename(&window, &name);
+        }
+    });
+    let weak = ui.as_weak();
+    let app = state.clone();
+    ui.on_submit_token(move |token| {
+        if let Some(window) = weak.upgrade() {
+            app.borrow_mut().login_token(&window, &token);
         }
     });
     let app = state.clone();

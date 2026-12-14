@@ -17,6 +17,8 @@ The Home, Discover, Tune and Lyrics controls have original SVGs for this client.
 
 ## Music services
 
+The Google window and token import were informed by Metrolist's [Windows login helper](https://github.com/MetrolistGroup/Metrolist/blob/main/metro-wv2-helper/Program.cs) and [Advanced Login format](https://github.com/MetrolistGroup/Metrolist/blob/main/shared/src/commonMain/kotlin/com/metrolist/shared/ui/TokenLoginScreen.kt).
+
 [LRCLIB](https://lrclib.net/) provides online timed lyrics on request. The app also reads local LRC files. Thanks to the [ytmusicapi](https://github.com/sigma67/ytmusicapi) maintainers for public reference material on [playlist operations](https://github.com/sigma67/ytmusicapi/blob/main/ytmusicapi/mixins/playlists.py) and [search filters](https://github.com/sigma67/ytmusicapi/blob/main/ytmusicapi/parsers/search.py). [Limusic](https://github.com/SimoHypers/limusic) is a reference for playback features and desktop comparisons.
 
 ## Audio test fixtures

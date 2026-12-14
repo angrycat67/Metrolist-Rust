@@ -53,6 +53,7 @@ export component AppWindow inherits Window {
     in property <string> account-label;
     in property <string> status;
     in property <string> notice;
+    in-out property <string> auth-error;
     in property <string> issue;
     in property <bool> conflict;
     in property <bool> signed-in;
@@ -77,6 +78,7 @@ export component AppWindow inherits Window {
     callback rename(string);
     callback seek(float);
     callback loudness(float);
+    callback submit-token(string);
     public function reset-scroll() { items.viewport-y = 0px; cursor = -1; }
     public function close-search() { searchbox.value = ""; }
     function move-cursor(target: int) {
@@ -414,13 +416,15 @@ export component AppWindow inherits Window {
         background: #02091ecc;
         TouchArea { clicked => { root.dialog = 0; } }
         Rectangle {
-            width: 422px; height: root.dialog == 1 ? 360px : root.dialog == 7 ? 308px : 234px;
+            width: 422px; height: root.dialog == 1 ? 360px : root.dialog == 7 ? 308px
+                : root.dialog == 8 ? 298px : root.dialog == 3 ? 264px : 234px;
             background: #122749; border-radius: 25px;
             TouchArea {}
             Label { x: 24px; y: 20px; width: parent.width - 85px; height: 39px; font-size: 21px; font-weight: 600;
                 text: root.dialog == 1 ? @tr("Add to playlist") : root.dialog == 2 ? @tr("Rename playlist")
                     : root.dialog == 4 ? @tr("Clear local history?") : root.dialog == 5 ? @tr("New playlist")
-                    : root.dialog == 6 ? @tr("Delete playlist?") : root.dialog == 7 ? @tr("Playback options") : root.account-label; }
+                    : root.dialog == 6 ? @tr("Delete playlist?") : root.dialog == 7 ? @tr("Playback options")
+                    : root.dialog == 8 ? @tr("Sign in with a token") : root.account-label; }
             Btn { x: parent.width - 58px; y: 21px; plain: true; icon: @image-url("icons/Close.svg"); name: @tr("Close"); clicked => { root.dialog = 0; } }
             if root.dialog == 1 : ListView {
                 x: 23px; y: 69px; width: parent.width - 46px; height: parent.height - 90px;
@@ -459,16 +463,41 @@ export component AppWindow inherits Window {
             }
             if root.dialog == 3 : Rectangle {
                 Label { x: 24px; y: 63px; width: parent.width - 48px; height: 96px; wrap: word-wrap; color: Theme.muted;
-                    text: root.expired ? @tr("Your session expired. Sign in with the same account and channel to sync pending edits. Your library and queue will stay on this PC.")
+                    text: root.auth-error != "" ? root.auth-error
+                        : root.expired ? @tr("Sign in with the same account and channel to sync pending edits.")
                         : root.signed-in ? @tr("Edits stay on this PC until synced. Sign back into the same channel to resume pending changes.")
-                        : @tr("Sign in to sync songs and playlists with YouTube Music. Local tracks and edits stay on this PC. Using an unofficial client may put your account at risk."); }
-                Btn { x: 24px; y: parent.height - 62px; primary: !root.expired;
-                    label: root.signed-in ? @tr("Sign out") : @tr("Sign in to YouTube Music");
+                        : @tr("Sign in to sync songs and playlists with YouTube Music."); }
+                if root.signed-in : Btn { x: 24px; y: parent.height - 57px;
+                    label: @tr("Sign out"); enabled: !root.busy;
                     clicked => { root.dialog = 0; root.act(Action.account, 0); } }
-                if root.expired : Btn {
-                    x: parent.width - self.width - 24px; y: parent.height - 62px; primary: true;
-                    label: @tr("Sign in again"); enabled: !root.busy;
-                    clicked => { root.dialog = 0; root.act(Action.reauthorize, 0); } }
+                if !root.signed-in || root.expired : HorizontalLayout {
+                    x: 24px; y: 157px; width: parent.width - 48px; height: 36px; spacing: 8px;
+                    Btn { label: @tr("Continue with Google"); enabled: !root.busy; primary: true;
+                        clicked => { root.dialog = 0; root.act(Action.reauthorize, 0); } }
+                    Btn { label: @tr("Use a token"); enabled: !root.busy;
+                        clicked => { root.auth-error = ""; root.dialog = 8; } }
+                }
+            }
+            if root.dialog == 8 : Rectangle {
+                init => { token-input.focus(); }
+                Label { x: 24px; y: 61px; width: 374px; height: 60px; wrap: word-wrap; color: Theme.muted;
+                    text: @tr("Paste your Metrolist Advanced Login token or YouTube Music Cookie header. Keep it private."); }
+                Rectangle { x: 24px; y: 124px; width: 374px; height: 62px; border-radius: 12px;
+                    background: Theme.chip; border-width: 1px; border-color: token-input.has-focus ? Theme.highlight : #233960;
+                    token-input := TextInput {
+                        x: 12px; y: 8px; width: parent.width - 24px; height: parent.height - 16px;
+                        input-type: password; single-line: false; wrap: word-wrap;
+                        color: Theme.ink; accessible-label: @tr("Session token");
+                        edited => { root.auth-error = ""; }
+                    }
+                }
+                Label { x: 24px; y: 191px; width: 374px; height: 45px; wrap: word-wrap; font-size: 13px;
+                    color: Theme.highlight; text: root.auth-error; }
+                Btn { x: 24px; y: 240px; label: @tr("Back");
+                    clicked => { root.auth-error = ""; root.dialog = 3; } }
+                Btn { x: parent.width - self.width - 24px; y: 240px; primary: true;
+                    label: @tr("Verify token"); enabled: token-input.text != "" && !root.busy;
+                    clicked => { root.submit-token(token-input.text); } }
             }
             if root.dialog == 4 : Rectangle {
                 Label { x: 24px; y: 62px; width: parent.width - 48px; height: 90px; wrap: word-wrap; color: Theme.muted;

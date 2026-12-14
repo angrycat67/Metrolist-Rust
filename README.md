@@ -65,7 +65,12 @@ The player retries short network interruptions and reopens the default Windows o
 
 ## Profiles and sync
 
-**Sign in** opens a temporary Microsoft Edge WebView2 window. If missing, install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) for sign-in. The library and player are native. The app verifies the active account before committing a session or sending changes. It protects the session with Windows DPAPI. Logging out removes the saved session and returns to local music.
+Open **Sign in** and choose a method.
+
+- **Continue with Google** opens a private Microsoft Edge WebView2 window. Sign in and select your YouTube Music channel. If the window cannot open, install the [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Use a token** accepts your own Metrolist **Advanced Login** export, a YouTube Music `Cookie` header, or a Metrolist session JSON object. Paste it into the masked field and select **Verify token**. The full export preserves the account index when you have multiple Google accounts. Treat the token like a password and keep it out of chats and logs.
+
+Both methods verify the active account before saving the session or sending library edits. The app protects the verified session with Windows DPAPI. Logging out removes the saved session and returns to local music.
 
 When a session expires, automatic sync pauses. Open the account menu or press **Refresh** and choose **Sign in again**. The app checks the account and channel before replacing the saved session. Cancelling or choosing another channel leaves the current profile in place. Use **Sign out** to switch profiles.
 
