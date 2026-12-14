@@ -73,6 +73,7 @@ fn main() -> anyhow::Result<()> {
     let queued = Rows::new(art.clone(), catalog, List::Queue(queue));
     let start = Instant::now();
     ui.set_heading("Library".into());
+    ui.set_has_songs(true);
     ui.set_account_label("Sign in".into());
     ui.set_status("Local library".into());
     ui.set_subheading(format!("{} songs  ·  On this PC", rows.row_count()).into());
@@ -88,7 +89,44 @@ fn main() -> anyhow::Result<()> {
     ui.set_queue_index(0);
     ui.set_show_queue(std::env::args().any(|s| s == "--queue"));
     ui.show()?;
-    ui.window().set_size(slint::PhysicalSize::new(1210, 820));
+    let flag = |s: &str| std::env::args().any(|arg| arg == s);
+    let size = if flag("--compact") {
+        slint::PhysicalSize::new(840, 560)
+    } else {
+        slint::PhysicalSize::new(1210, 820)
+    };
+    ui.window().set_size(size);
+    if flag("--lyrics") {
+        ui.set_show_queue(false);
+        ui.set_show_lyrics(true);
+        let lines: Vec<slint::SharedString> = [
+            "The fog has lifted",
+            "A streetlight blinks",
+            "And here we are",
+            "Waiting on the morning",
+            "Blue light on the water",
+            "The last train rolls in",
+            "The city wakes again",
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        ui.set_lines(Rc::new(slint::VecModel::from(lines)).into());
+        ui.set_lyric_line(3);
+    }
+    if flag("--options") {
+        ui.set_dialog(7);
+    }
+    if flag("--explore") {
+        ui.set_page(7);
+        ui.set_heading("Explore".into());
+        ui.set_subheading("9 results".into());
+    }
+    if flag("--playlist") {
+        ui.set_page(3);
+        ui.set_heading("My favorite playlist".into());
+        ui.set_editable(true);
+    }
     ui.window().take_snapshot()?;
     println!(
         "{} songs. Off-screen first frame after model construction: {:?}",

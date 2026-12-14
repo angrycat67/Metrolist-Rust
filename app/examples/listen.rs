@@ -12,7 +12,7 @@ fn await_audio(player: &mut Player, offset: f64) -> Result<()> {
     let mut started = false;
     while start.elapsed() < Duration::from_secs(25) {
         match player.poll() {
-            Some(Event::Started) => {
+            Some(Event::Started | Event::Transition) => {
                 println!(
                     "First decoded device callback after {:?} at offset {offset:.1} s",
                     start.elapsed()

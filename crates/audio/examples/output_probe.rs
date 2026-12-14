@@ -92,5 +92,20 @@ fn main() -> Result<()> {
     wait(&mut player, started)?;
     wait(&mut player, ended)?;
     println!("Rapid skips completed with one final playback.");
+    player.play(fixtures.join("aac-140.m4a").to_string_lossy().into_owned());
+    player.prepare_next(
+        fixtures
+            .join("opus-251.webm")
+            .to_string_lossy()
+            .into_owned(),
+        None,
+    );
+    wait(&mut player, started)?;
+    wait(&mut player, |e| matches!(e, Event::Transition))?;
+    ensure!(player.position() < 0.5, "Next song kept predecessor time");
+    player.seek(0.8);
+    wait(&mut player, started)?;
+    wait(&mut player, ended)?;
+    println!("Same-stream AAC to Opus transition and successor seek passed.");
     Ok(())
 }

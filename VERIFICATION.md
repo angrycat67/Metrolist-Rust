@@ -1,8 +1,16 @@
 # Windows verification record
 
-**Experimental build 0.1.0 · 14 December 2026.** This is a local development build. No binary publication, signing, account mutation or performance qualification took place.
+**Experimental build 0.2.0 · 14 December 2026.** This is an unsigned development build. The checks below used isolated profiles and left live accounts unchanged.
 
-## Memory and audio checks, 14 December
+## Phase 1, 14 December
+
+The Windows x64 GNU workspace passed Rustfmt, strict Clippy and 37 offline tests. A separate opt-in LRCLIB check retrieved timed lyrics for a public track. The local navigation test created and deleted a playlist in an isolated profile, then checked that the queue and playback settings survived reopening the library.
+
+- Signed-out discovery returned six suggestions, Home and Explore shelves, 50 chart collections and 140 new releases. Opening the first Trending collection returned 20 songs. The first release returned one song. The artist and album checks returned 15 and 30 tracks, and the radio check returned 49 suggestions. These counts vary by region and time.
+- A muted Windows output test played AAC followed by Opus on one open output stream. The playback clock reset at the track boundary and seeking worked after the transition. Encoder padding and slow or interrupted downloads can still cause audible gaps.
+- Account tests used a simulated service. Personalized Home and cross-device playlist edits still need the signed-in checks below. No live account was accessed or changed.
+
+## Memory and audio checks, 14 December (0.1.0)
 
 The Windows x64 GNU build passed Rustfmt, strict Clippy, 30 offline tests and release packaging. The six new tests cover shared track fields, on-demand HTTP initialization, a large queue round trip, malformed snapshot detection, and two audio output cases. Both Windows PowerShell 5.1 and PowerShell 7.7 passed the synthetic process and comparison checks.
 
@@ -90,6 +98,7 @@ Use an authorized test account and disposable playlist. Validate changes through
 4. Interrupt an acknowledged write before its response reaches Windows. Check reconciliation before retry. Then rename a list differently on both devices. Confirm both choices resolve the conflict and unrelated edits keep moving.
 5. Switch profiles with pending edits. Verify no transmission until the original identity returns. Check permission loss, revoked sign-in and partial reads. Restore the original test state.
 6. Rehearse a portable upgrade preserving the entire profile, pending changes and session. Try a clean machine with no developer tools.
+7. Open personalized Home. Create a private disposable playlist, add two copies of one song and a different song, move one copy and delete the playlist. Verify each change on a second device.
 
 ## Performance status
 

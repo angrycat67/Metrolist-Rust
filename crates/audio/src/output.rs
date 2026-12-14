@@ -18,6 +18,7 @@ use std::{
 type Frame = [f32; 2];
 
 pub(crate) struct Output {
+    written: u64,
     _stream: Stream,
     session: Arc<Session>,
     lost: Arc<AtomicBool>,
@@ -58,6 +59,7 @@ impl Output {
         }?;
         stream.play()?;
         Ok(Self {
+            written: 0,
             _stream: stream,
             session: session.clone(),
             lost,
@@ -67,6 +69,21 @@ impl Output {
             previous: None,
             phase: 0.0,
         })
+    }
+
+    pub fn buffered_seconds(&self) -> f64 {
+        (self.producer.buffer().capacity() - self.producer.slots()) as f64 / self.rate as f64
+    }
+
+    pub fn mark_boundary(&mut self, duration: Option<f64>) {
+        self.previous = None;
+        self.phase = 0.;
+        self.session
+            .next_duration
+            .store(duration.unwrap_or_default().to_bits(), Relaxed);
+        self.session
+            .boundary
+            .store(self.written, std::sync::atomic::Ordering::Release);
     }
 
     pub fn disconnected(&self) -> bool {
@@ -127,6 +144,7 @@ impl Output {
                 self.wait_for_space(self.rate as usize / 20)?;
                 (_, rest) = self.producer.push_partial_slice(rest);
             }
+            self.written += frames.len() as u64;
             self.previous = Some(last);
             self.phase = 1.0;
             return Ok(());
@@ -157,6 +175,7 @@ impl Output {
             self.wait_for_space(self.rate as usize / 20)?;
             self.producer.push(frame)?;
         }
+        self.written += 1;
         Ok(())
     }
 
@@ -247,11 +266,28 @@ impl Callback {
                 let before = self.rendered;
                 self.rendered += render(&mut self.consumer, data, channels, gain) as u64;
                 if self.rendered > before {
+                    let boundary = self
+                        .session
+                        .boundary
+                        .load(std::sync::atomic::Ordering::Acquire);
+                    let transition = self.rendered > boundary;
+                    if transition {
+                        self.start = -(boundary as f64) / rate as f64;
+                        self.session.boundary.store(u64::MAX, Relaxed);
+                        self.session
+                            .duration
+                            .store(self.session.next_duration.load(Relaxed), Relaxed);
+                    }
                     if self.starved {
                         self.session.underruns.fetch_add(1, Relaxed);
                     }
                     let seconds = self.start + self.rendered as f64 / rate as f64;
                     self.session.position.store(seconds.to_bits(), Relaxed);
+                    if transition {
+                        self.session
+                            .crossed
+                            .store(true, std::sync::atomic::Ordering::Release);
+                    }
                     if before == 0 {
                         self.session.started.store(true, Relaxed);
                     }

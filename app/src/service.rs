@@ -1,10 +1,10 @@
 use crate::{demo, rows::Catalog};
 use anyhow::{Result, ensure};
 use metro_audio::Queue;
-use metro_core::{Account, Edit, Track};
+use metro_core::{Account, Edit, Manage, Track};
 use metro_library::{Playback, Progress, Store};
 use metro_platform::Session;
-use metro_youtube::{Error, Youtube};
+use metro_youtube::{AudioFormat, Error, Feed, Item, Youtube};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ pub enum Command {
     Read,
     Save(Progress, Option<Queue>, Option<Vec<Track>>),
     Edit(Edit),
+    Manage(Manage),
     Retry(i64),
     Discard(i64),
     Import(Vec<PathBuf>),
@@ -40,6 +41,12 @@ pub enum Message {
     LocalSearch(u64, Arc<Vec<Track>>),
     Search(u64, Result<Vec<Track>>),
     Stream(u64, Result<Source>),
+    Preload(u64, u64, Result<Source>),
+    Discovery(u64, Result<Vec<Item>>),
+    Suggestions(u64, Vec<String>),
+    Radio(u64, Result<Vec<Track>>),
+    Lyrics(u64, Result<Vec<crate::lyrics::Line>>),
+    Managed(Result<()>),
 }
 
 pub struct Service {
@@ -216,15 +223,19 @@ impl Service {
         }
     }
 
-    pub fn resolve(&mut self, track: Track, generation: u64) {
-        self.cancel_resolution();
+    pub fn resolve(&mut self, track: Track, generation: u64, next: Option<u64>, quality: u8) {
+        if next.is_none() {
+            self.cancel_resolution();
+        }
         let (folder, client, sender, local) = (
             self.folder.clone(),
             self.youtube.request_scope(),
             self.sender.clone(),
             &self.user == demo::local(),
         );
-        self.resolving = Some(client.clone());
+        if next.is_none() {
+            self.resolving = Some(client.clone());
+        }
         thread::spawn(move || {
             let result = if let Some(path) = track.id.strip_prefix("file:").filter(|_| local) {
                 Ok(Source::Local(path.to_owned()))
@@ -237,11 +248,21 @@ impl Service {
                 demo::render(&folder, idx).map(Source::Local)
             } else {
                 client
-                    .stream_with_agent(&track.id)
+                    .stream_as(
+                        &track.id,
+                        match quality {
+                            1 => AudioFormat::Saver,
+                            2 => AudioFormat::Highest,
+                            _ => AudioFormat::Automatic,
+                        },
+                    )
                     .map(|(url, ua)| Source::Remote(url, ua))
                     .map_err(Into::into)
             };
-            let _ = sender.send(Message::Stream(generation, result));
+            let _ = sender.send(match next {
+                Some(id) => Message::Preload(generation, id, result),
+                None => Message::Stream(generation, result),
+            });
         });
     }
 
@@ -249,6 +270,71 @@ impl Service {
         if let Some(request) = self.searching.take() {
             request.cancel();
         }
+    }
+
+    pub fn discover(&mut self, feed: Feed, generation: u64) {
+        self.cancel_search();
+        let (client, tx) = (self.youtube.request_scope(), self.sender.clone());
+        self.searching = Some(client.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Message::Discovery(
+                generation,
+                client.discover(&feed).map_err(Into::into),
+            ));
+        });
+    }
+
+    pub fn suggest(&self, query: String, generation: u64) {
+        let (client, tx) = (self.youtube.request_scope(), self.sender.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Message::Suggestions(
+                generation,
+                client.suggestions(&query).unwrap_or_default(),
+            ));
+        });
+    }
+
+    pub fn radio(&self, id: String, generation: u64) {
+        let (client, tx) = (self.youtube.request_scope(), self.sender.clone());
+        thread::spawn(move || {
+            let result = client.discover(&Feed::Radio(id)).map(|v| {
+                v.into_iter()
+                    .filter_map(|item| {
+                        if let Item::Song(t) = item {
+                            Some(t)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            });
+            let _ = tx.send(Message::Radio(generation, result.map_err(Into::into)));
+        });
+    }
+
+    pub fn lyrics(&self, track: Track, generation: u64) {
+        let tx = self.sender.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Message::Lyrics(generation, crate::lyrics::load(&track)));
+        });
+    }
+
+    pub fn manage(&mut self, action: Manage) {
+        if &self.user == demo::local() {
+            self.send(Command::Manage(action));
+            return;
+        }
+        let (client, tx, user, folder) = (
+            self.youtube.request_scope(),
+            self.sender.clone(),
+            self.user.clone(),
+            self.folder.clone(),
+        );
+        self.syncing = Some(client.clone());
+        thread::spawn(move || {
+            let result = manage_online(&folder, &user, &client, &action);
+            let _ = tx.send(Message::Managed(result));
+        });
     }
 
     pub fn search(&mut self, query: String, generation: u64, catalog: Arc<Catalog>) {
@@ -278,6 +364,13 @@ impl Service {
 
 fn update(store: &mut Store, user: &Account, cmd: Command) -> Result<()> {
     match cmd {
+        Command::Manage(action) => {
+            ensure!(
+                user == demo::local(),
+                "Online changes need a verified account."
+            );
+            store.manage_local(user, &action, &format!("local:{:032x}", fastrand::u128(..)))
+        }
         Command::Edit(edit) if user == demo::local() => store.apply_local(user, edit),
         Command::Edit(edit) => store.apply(user, edit),
         Command::Retry(id) => store.retry(user, id),
@@ -313,36 +406,5 @@ fn update(store: &mut Store, user: &Account, cmd: Command) -> Result<()> {
     }
 }
 
-fn sync(folder: &Path, user: &Account, client: &Youtube, cancel: &AtomicBool) -> Result<()> {
-    ensure!(
-        user != demo::local() && client.account()? == *user,
-        Error::Unauthorized
-    );
-    let mut store = Store::open(folder.join("library.sqlite3"))?;
-    // A complete snapshot is required even after a crash or lost HTTP response.
-    let mut readback = true;
-    while !cancel.load(Ordering::Acquire) {
-        if readback {
-            let remote = client.library()?;
-            if cancel.load(Ordering::Acquire) {
-                break;
-            }
-            store.refresh(user, remote)?;
-        }
-        let Some(item) = store.claim(user)? else {
-            break;
-        };
-        if cancel.load(Ordering::Acquire) {
-            break;
-        }
-        match client.apply(&item.edit) {
-            Err(Error::Rejected(reason)) => {
-                store.reject(user, item.id, reason)?;
-                readback = false;
-            }
-            Err(error) => return Err(error.into()),
-            Ok(()) => readback = true,
-        }
-    }
-    Ok(())
-}
+mod account;
+use account::{manage_online, sync};

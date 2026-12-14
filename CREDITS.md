@@ -13,6 +13,12 @@ Metrolist Rust retains the [GNU General Public License version 3](LICENSE) (GPL-
 - The window and application artwork in `assets/logo.ico` and `assets/logo.png` comes unchanged from Metrolist's [Windows icon](https://github.com/MetrolistGroup/Metrolist/blob/8d437c7da00713286edada215d6b93e4e9646516/desktopApp/src/desktopMain/resources/logo.ico) and [shared logo](https://github.com/MetrolistGroup/Metrolist/blob/8d437c7da00713286edada215d6b93e4e9646516/shared/src/commonMain/composeResources/drawable/logo.png).
 - The 28 button icons in `app/ui/icons` use [Google Material Symbols](https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web) under the [Apache License 2.0](assets/material-symbols/LICENSE). The [Metrolist vector paths](https://github.com/MetrolistGroup/Metrolist/tree/8d437c7da00713286edada215d6b93e4e9646516/shared/src/commonMain/kotlin/com/metrolist/shared/ui/icons) were converted to white SVGs for Slint. Metrolist's [generator](https://github.com/MetrolistGroup/Metrolist/blob/8d437c7da00713286edada215d6b93e4e9646516/scripts/generate_material_symbols.py) records the source revision and variants.
 
+The Home, Discover, Tune and Lyrics controls have original SVGs for this client. The 28 Material Symbols above are unchanged.
+
+## Music services
+
+[LRCLIB](https://lrclib.net/) provides online timed lyrics on request. The app also reads local LRC files. Thanks to the [ytmusicapi](https://github.com/sigma67/ytmusicapi) maintainers for public reference material on [playlist operations](https://github.com/sigma67/ytmusicapi/blob/main/ytmusicapi/mixins/playlists.py) and [search filters](https://github.com/sigma67/ytmusicapi/blob/main/ytmusicapi/parsers/search.py). [Limusic](https://github.com/SimoHypers/limusic) is a reference for playback features and desktop comparisons.
+
 ## Audio test fixtures
 
 The AAC and Opus files in `tests/fixtures/ffmpeg` are unchanged [Metrolist test tones](https://github.com/MetrolistGroup/Metrolist/blob/8d437c7da00713286edada215d6b93e4e9646516/docs/test-fixtures.md#audio-decode-fixtures), dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Both contain two seconds of a stereo 440 Hz sine wave. To regenerate them with FFmpeg n9.0.2, run these commands in an empty directory.

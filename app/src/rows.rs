@@ -4,6 +4,7 @@ use crate::{Row, artwork::Covers};
 use metro_audio::Queue;
 use metro_core::{Edit, Library, Track, TrackId};
 use metro_library::{Pending, View};
+use metro_youtube::Item;
 use slint::{Model, ModelNotify, ModelTracker};
 use std::{
     cell::RefCell,
@@ -76,6 +77,7 @@ impl Catalog {
     pub fn song(&self, track: &Track) -> Row {
         Row {
             track_id: track.id.as_str().into(),
+            remote: !track.id.starts_with("file:") && !track.id.starts_with("sample:"),
             title: track.title.as_str().into(),
             artist: track.artist.as_str().into(),
             album: track.album.as_str().into(),
@@ -106,6 +108,7 @@ pub enum List {
     History(Vec<Track>),
     Search(Arc<Vec<Track>>, Rc<Vec<Track>>),
     Queue(Queue),
+    Discover(Rc<Vec<Item>>),
 }
 
 pub struct Rows {
@@ -139,6 +142,7 @@ impl Rows {
                 .get(i)
                 .or_else(|| online.get(i.checked_sub(local.len())?)),
             List::Queue(queue) => queue.entries().get(i).map(|q| &q.track),
+            List::Discover(items) => items.get(i).and_then(Item::song),
         }
     }
 
@@ -174,11 +178,29 @@ impl Model for Rows {
             List::History(tracks) => tracks.len(),
             List::Search(local, online) => local.len() + online.len(),
             List::Queue(queue) => queue.entries().len(),
+            List::Discover(items) => items.len(),
         }
     }
 
     fn row_data(&self, i: usize) -> Option<Row> {
-        let (mut row, url) = if matches!(self.list, List::Playlists) {
+        let (mut row, url) = if let List::Discover(items) = &self.list
+            && let Some(Item::Collection {
+                title,
+                subtitle,
+                artwork,
+                ..
+            }) = items.get(i)
+        {
+            (
+                Row {
+                    title: title.as_str().into(),
+                    artist: subtitle.as_str().into(),
+                    collection: true,
+                    ..Default::default()
+                },
+                artwork.as_str(),
+            )
+        } else if matches!(self.list, List::Playlists) {
             let playlist = self.catalog.library.playlists.get(i)?;
             let mut subtitle = count(playlist.entries.len(), "song");
             if playlist.editable {
@@ -190,6 +212,7 @@ impl Model for Rows {
                 .map_or("", |e| e.track.artwork.as_str());
             (
                 Row {
+                    collection: true,
                     title: playlist.title.as_str().into(),
                     artist: subtitle.into(),
                     pending: self.catalog.pending_lists.contains(&playlist.id),

@@ -36,7 +36,7 @@ fn nonempty(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.trim().is_empty())
 }
 
-fn duration(s: &str) -> Option<u32> {
+pub(crate) fn duration(s: &str) -> Option<u32> {
     let mut parts = s.trim().split(':');
     let mut seconds = parts.next()?.parse::<u32>().ok()?;
     let mut count = 0;
@@ -51,11 +51,11 @@ fn duration(s: &str) -> Option<u32> {
     (count > 0).then_some(seconds)
 }
 
-fn flex(row: &Value, index: usize) -> &Value {
+pub(crate) fn flex(row: &Value, index: usize) -> &Value {
     &row["flexColumns"][index]["musicResponsiveListItemFlexColumnRenderer"]["text"]
 }
 
-fn title(row: &Value) -> Result<String> {
+pub(crate) fn title(row: &Value) -> Result<String> {
     [flex(row, 0), &row["title"], &row["secondTitle"]]
         .into_iter()
         .map(text)
@@ -63,7 +63,7 @@ fn title(row: &Value) -> Result<String> {
         .ok_or(Error::Incomplete)
 }
 
-fn artwork(row: &Value) -> String {
+pub(crate) fn artwork(row: &Value) -> String {
     let Some(images) = find(&row["thumbnail"], "thumbnails")
         .or_else(|| find(&row["thumbnailRenderer"], "thumbnails"))
     else {
@@ -90,7 +90,7 @@ fn artwork(row: &Value) -> String {
     }
 }
 
-fn watch_endpoints(row: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn watch_endpoints(row: &Value) -> impl Iterator<Item = &Value> {
     [
         &row["navigationEndpoint"]["watchEndpoint"],
         &row["onTap"]["watchEndpoint"],

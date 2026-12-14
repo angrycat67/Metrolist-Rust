@@ -76,7 +76,7 @@ export component RailButton inherits Rectangle {
     in property <bool> selected;
     in property <image> icon;
     callback clicked();
-    height: 65px;
+    height: 54px;
     Btn {
         x: (parent.width - self.width) / 2; y: 2px;
         width: 56px; height: 33px; name: root.label;
@@ -104,6 +104,8 @@ export component Cover inherits Rectangle {
 }
 
 export component Field inherits Rectangle {
+    callback edited(string);
+    out property <bool> active: input.has-focus;
     in property <string> placeholder;
     in property <bool> search;
     in-out property <string> value <=> input.text;
@@ -127,6 +129,7 @@ export component Field inherits Rectangle {
         vertical-alignment: center; single-line: true; selection-background-color: Theme.active;
         accessible-label: root.placeholder;
         accepted => { root.submit(self.text); }
+        edited => {root.edited(self.text);}
     }
     if input.text != "" : Btn {
         icon: @image-url("icons/Close.svg"); name: @tr("Clear"); plain: true;

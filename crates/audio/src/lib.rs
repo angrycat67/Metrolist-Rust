@@ -25,6 +25,8 @@ use symphonia::core::io::MediaSource;
 #[derive(Debug)]
 pub enum Event {
     Started,
+    /// The hardware callback consumed the first frames of a staged track.
+    Transition,
     Ended,
     Error(String),
 }
@@ -57,7 +59,11 @@ impl Retries {
 }
 
 struct Session {
-    source: Arc<Source>,
+    source: Mutex<Arc<Source>>,
+    ready: Mutex<Option<Audio>>,
+    boundary: AtomicU64,
+    next_duration: AtomicU64,
+    crossed: AtomicBool,
     cancelled: Arc<AtomicBool>,
     paused: AtomicBool,
     volume: AtomicU32,
@@ -72,22 +78,27 @@ impl Session {
         f64::from_bits(self.position.load(Relaxed))
     }
 
+    fn open(&self, source: &Source, offset: f64) -> Result<Audio> {
+        let input: Box<dyn MediaSource> = match source {
+            Source::Local(path) => Box::new(File::open(path)?),
+            Source::Remote { url, agent } => {
+                ensure!(url.starts_with("https://"), "Audio streams require HTTPS");
+                Box::new(RangeReader::open(
+                    url,
+                    agent.as_deref(),
+                    self.cancelled.clone(),
+                )?)
+            }
+        };
+        Audio::open(input, offset)
+    }
+
     fn run(self: &Arc<Self>) -> Result<()> {
         let mut retries = Retries::default();
         while !self.cancelled.load(Relaxed) {
             let offset = self.position();
-            let source: Box<dyn MediaSource> = match &*self.source {
-                Source::Local(path) => Box::new(File::open(path)?),
-                Source::Remote { url, agent } => {
-                    ensure!(url.starts_with("https://"), "Audio streams require HTTPS");
-                    Box::new(RangeReader::open(
-                        url,
-                        agent.as_deref(),
-                        self.cancelled.clone(),
-                    )?)
-                }
-            };
-            let audio = Audio::open(source, offset)?;
+            let source = self.source.lock().unwrap().clone();
+            let mut audio = self.open(&source, offset)?;
             if let Some(duration) = audio.duration {
                 self.duration.store(duration.to_bits(), Relaxed);
             }
@@ -105,17 +116,51 @@ impl Session {
                     Err(error) => return Err(error),
                 }
             };
-            let result = audio
-                .decode(offset, &self.cancelled, |samples, channels, rate| {
-                    output.write(samples, channels, rate)
-                })
-                .and_then(|()| output.drain());
+            let mut from = offset;
+            let result = loop {
+                if let Err(error) =
+                    audio.decode(from, &self.cancelled, |samples, channels, rate| {
+                        output.write(samples, channels, rate)
+                    })
+                {
+                    // An unreadable staged file must not cut off the previous song.
+                    if self.boundary.load(Relaxed) != u64::MAX && !output.disconnected() {
+                        let _ = output.drain();
+                        if !self.crossed.load(Relaxed) {
+                            break Ok(());
+                        }
+                    }
+                    break Err(error);
+                }
+                if self.cancelled.load(Relaxed) {
+                    return Ok(());
+                }
+                // Very short clips can fit entirely in the two-second ring.
+                // Give an in-flight preload a chance while the tail is audible.
+                for _ in 0..50 {
+                    if self.cancelled.load(Relaxed)
+                        || self.ready.lock().unwrap().is_some()
+                        || output.buffered_seconds() < 0.25
+                    {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let next = self.ready.lock().unwrap().take();
+                let Some(next) = next else {
+                    break output.drain();
+                };
+                output.mark_boundary(next.duration);
+                audio = next;
+                from = 0.;
+            };
             if !output.disconnected() {
                 return result;
             }
             // Drop the old callback before reading the last consumed position.
             // Decoded frames still in the ring have not been heard.
             drop(output);
+            self.boundary.store(u64::MAX, Relaxed);
             if self.position() - offset >= 30.0 {
                 retries = Retries::default();
             }
@@ -157,6 +202,7 @@ fn workers() -> Sender<Job> {
 
 /// All play, pause, seek, and stop methods are non-blocking. Times are seconds.
 pub struct Player {
+    staged: Option<Arc<Source>>,
     jobs: Option<Sender<Job>>,
     active: Option<(Arc<Session>, Receiver<Event>)>,
     volume: f32,
@@ -167,6 +213,7 @@ pub struct Player {
 impl Default for Player {
     fn default() -> Self {
         Self {
+            staged: None,
             jobs: None,
             active: None,
             volume: 1.0,
@@ -188,7 +235,11 @@ impl Player {
         self.announced = false;
         let (result, events) = mpsc::channel();
         let session = Arc::new(Session {
-            source,
+            source: Mutex::new(source),
+            ready: Mutex::new(None),
+            boundary: AtomicU64::new(u64::MAX),
+            next_duration: AtomicU64::new(0),
+            crossed: AtomicBool::new(false),
             cancelled: Arc::new(AtomicBool::new(false)),
             paused: AtomicBool::new(paused),
             volume: AtomicU32::new(self.volume.to_bits()),
@@ -236,7 +287,41 @@ impl Player {
         );
     }
 
+    /// Open one successor off the playback thread. On a slow network a missed
+    /// deadline falls back to the normal end-of-track path.
+    pub fn prepare_next(&mut self, path: String, agent: Option<&'static str>) {
+        let Some((session, _)) = &self.active else {
+            return;
+        };
+        if self.staged.is_some() {
+            return;
+        }
+        let source = Arc::new(match agent {
+            Some(ua) => Source::Remote {
+                url: path,
+                agent: Some(ua.into()),
+            },
+            None => Source::Local(path),
+        });
+        self.staged = Some(source.clone());
+        let session = session.clone();
+        thread::spawn(move || {
+            if let Ok(audio) = session.open(&source, 0.)
+                && !session.cancelled.load(Relaxed)
+            {
+                *session.ready.lock().unwrap() = Some(audio);
+            }
+        });
+    }
+
+    pub fn invalidate_next(&mut self) {
+        if self.staged.is_some() {
+            self.seek(self.position());
+        }
+    }
+
     pub fn stop(&mut self) {
+        self.staged = None;
         if let Some((session, _)) = self.active.take() {
             session.cancelled.store(true, Relaxed);
             self.last_underruns = session.underruns.load(Relaxed);
@@ -267,8 +352,9 @@ impl Player {
         {
             let duration = self.duration();
             let limit = duration.map_or(f64::MAX, |d| (d - 0.05).max(0.0));
+            let source = session.source.lock().unwrap().clone();
             self.start(
-                session.source.clone(),
+                source,
                 seconds.clamp(0.0, limit),
                 self.is_paused(),
                 duration,
@@ -317,6 +403,14 @@ impl Player {
         if !self.announced && session.started.load(Relaxed) {
             self.announced = true;
             return Some(Event::Started);
+        }
+        if session
+            .crossed
+            .swap(false, std::sync::atomic::Ordering::Acquire)
+            && let Some(next) = self.staged.take()
+        {
+            *session.source.lock().unwrap() = next;
+            return Some(Event::Transition);
         }
         let result = match events.try_recv() {
             Ok(event) => event,

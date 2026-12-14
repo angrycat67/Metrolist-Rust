@@ -21,7 +21,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod discovery;
+mod listening;
+#[cfg(test)]
+mod tests;
+use metro_youtube::{Feed, Item};
+
 enum Page {
+    Home,
+    Feed(Feed, String),
     Songs,
     Liked,
     Playlists,
@@ -31,6 +39,8 @@ enum Page {
 }
 
 pub struct State {
+    discovery: discovery::Discovery,
+    listening: listening::Listening,
     service: Service,
     events: Receiver<Message>,
     view: Arc<Catalog>,
@@ -88,6 +98,8 @@ impl State {
         }
         let view = Arc::new(Catalog::default());
         Ok(Self {
+            discovery: Default::default(),
+            listening: Default::default(),
             service,
             events,
             rows: Rows::new(art.clone(), view.clone(), List::Songs),
@@ -125,6 +137,8 @@ impl State {
     pub fn restore_controls(&self, ui: &AppWindow) {
         ui.set_playing(false);
         ui.set_loading(false);
+        ui.set_quality(self.progress.quality.into());
+        ui.set_autoplay(self.progress.autoplay);
         ui.set_repeat_mode(self.progress.repeat.into());
         ui.set_volume(self.progress.volume);
         self.show_position(ui);
@@ -264,6 +278,20 @@ impl State {
 
     pub fn render(&mut self, ui: &AppWindow) {
         let (page, heading, list) = match &self.page {
+            Page::Home => (6, "Made for you".into(), List::History(self.picks())),
+            Page::Feed(feed, title) => (
+                match feed {
+                    Feed::Home => 6,
+                    Feed::Explore => 7,
+                    Feed::Charts => 8,
+                    Feed::Releases => 9,
+                    Feed::Artists(_) => 10,
+                    Feed::Albums(_) => 11,
+                    Feed::Browse(_) | Feed::Radio(_) => 12,
+                },
+                title.clone(),
+                List::Discover(self.discovery.items.clone()),
+            ),
             Page::Songs => (0, "Library".into(), List::Songs),
             Page::Liked => (1, "Liked songs".into(), List::Liked),
             Page::Playlists => (2, "Playlists".into(), List::Playlists),
@@ -295,11 +323,31 @@ impl State {
             ),
         };
         self.rows = Rows::new(self.art.clone(), self.view.clone(), list);
+        let can_play = match self.page {
+            Page::Playlists => false,
+            Page::Feed(..) => self
+                .discovery
+                .items
+                .iter()
+                .any(|item| item.song().is_some()),
+            _ => self.rows.row_count() > 0,
+        };
+        ui.set_has_songs(can_play);
         let mut subheading = count(
             self.rows.row_count(),
-            if page == 2 { "playlist" } else { "song" },
+            if page == 2 {
+                "playlist"
+            } else if page >= 7 || matches!(self.page, Page::Feed(..)) {
+                "result"
+            } else {
+                "song"
+            },
         );
-        if page == 5 && self.searching {
+        if matches!(self.page, Page::Home) {
+            subheading = "Recent plays, favorites and local music".into();
+        } else if matches!(self.page, Page::Feed(..)) && self.searching {
+            subheading = "Loading YouTube Music…".into();
+        } else if page == 5 && self.searching {
             subheading.push_str("  ·  Searching YouTube Music…");
         } else if page == 0 && !self.signed_in() {
             subheading.push_str("  ·  On this PC");
@@ -317,6 +365,8 @@ impl State {
                 3 => "Use Add to playlist beside a song to put it here.",
                 4 => "Play a song to see it here.",
                 5 if self.searching => "Searching YouTube Music…",
+                6..=12 if self.searching => "Loading YouTube Music…",
+                6..=12 => "No results here. Check your connection and try Refresh.",
                 5 => "No songs found. Try a different title or artist.",
                 _ if self.syncing => "Loading your library…",
                 _ => "No saved tracks. Search for a song or refresh your library.",
@@ -330,6 +380,11 @@ impl State {
 
     fn navigate(&mut self, ui: &AppWindow, page: Page) {
         self.service.cancel_search();
+        self.suggest(ui, "");
+        self.discovery.items = Rc::default();
+        if !matches!(page, Page::Feed(..)) {
+            self.discovery.trail.clear();
+        }
         self.page = page;
         self.local_results = Arc::default();
         self.online_results = Rc::default();
@@ -346,6 +401,12 @@ impl State {
             self.navigate(ui, Page::Songs);
             return;
         }
+        self.suggest(ui, "");
+        self.discovery = discovery::Discovery {
+            query: query.into(),
+            suggestion_id: self.discovery.suggestion_id,
+            ..Default::default()
+        };
         self.page = Page::Search(query.into());
         self.search_id += 1;
         self.searching = true;
@@ -362,7 +423,12 @@ impl State {
         if name.is_empty() {
             return;
         }
+        let create = ui.get_dialog() == 5;
         ui.set_dialog(0);
+        if create {
+            self.manage(ui, metro_core::Manage::Create { title: name.into() });
+            return;
+        }
         if let Some(p) = self.playlist().filter(|p| p.editable && p.title != name) {
             self.service.send(Command::Edit(Edit::Rename {
                 playlist: p.id.clone(),
@@ -379,7 +445,69 @@ impl State {
     }
 
     pub fn act(&mut self, ui: &AppWindow, action: Action, i: usize) {
+        if matches!(
+            action,
+            Action::QueueUp
+                | Action::QueueDown
+                | Action::QueueRemove
+                | Action::Repeat
+                | Action::Quality
+                | Action::Enqueue
+        ) {
+            self.invalidate_preload();
+        }
         match action {
+            Action::Home => self.home(ui),
+            Action::Explore => self.open_feed(ui, Feed::Explore, "Explore".into()),
+            Action::Charts => self.open_feed(ui, Feed::Charts, "Trending and charts".into()),
+            Action::Releases => self.open_feed(ui, Feed::Releases, "New releases".into()),
+            Action::Back => self.feed_back(ui),
+            Action::Filter => {
+                let q = self.discovery.query.clone();
+                match i {
+                    1 => self.open_feed(ui, Feed::Artists(q.clone()), format!("Artists · {q}")),
+                    2 => self.open_feed(ui, Feed::Albums(q.clone()), format!("Albums · {q}")),
+                    _ => self.search(ui, &q),
+                }
+            }
+            Action::PlaylistUp | Action::PlaylistDown => {
+                self.swap(ui, i, action == Action::PlaylistUp)
+            }
+            Action::DeletePlaylist => {
+                if let Some(p) = self.playlist().filter(|p| p.editable) {
+                    self.manage(
+                        ui,
+                        metro_core::Manage::Delete {
+                            playlist: p.id.clone(),
+                        },
+                    );
+                }
+            }
+            Action::Quality => {
+                self.progress.quality = i.min(2) as u8;
+                ui.set_quality(self.progress.quality.into());
+                self.save_due = Some(Instant::now());
+                self.notice(ui, "Quality will apply to the next stream.");
+            }
+            Action::Autoplay => {
+                self.progress.autoplay = !self.progress.autoplay;
+                ui.set_autoplay(self.progress.autoplay);
+                self.save_due = Some(Instant::now());
+            }
+            Action::LyricSeek => {
+                if let Some(line) = self.listening.lines.get(i) {
+                    self.seek(ui, line.ms as f32 / 1000.);
+                }
+            }
+            Action::Radio => {
+                if let Some(q) = self.queue.current() {
+                    self.open_feed(
+                        ui,
+                        Feed::Radio(q.track.id.to_string()),
+                        format!("{} radio", q.track.title),
+                    );
+                }
+            }
             Action::Library => self.navigate(ui, Page::Songs),
             Action::Liked => self.navigate(ui, Page::Liked),
             Action::Playlists => self.navigate(ui, Page::Playlists),
@@ -412,7 +540,9 @@ impl State {
                 self.status(ui);
             }
             Action::Refresh => {
-                if self.expired {
+                if let Page::Feed(feed, title) = &self.page {
+                    self.open_feed(ui, feed.clone(), title.clone());
+                } else if self.expired {
                     ui.set_dialog(3);
                 } else if self.signed_in() {
                     self.refresh(ui);
@@ -426,12 +556,32 @@ impl State {
                     self.navigate(ui, Page::List(p.id.clone()));
                 }
             }
-            Action::Pick | Action::Shuffle if self.rows.track(i).is_some() => {
+            Action::Pick if matches!(self.page, Page::Feed(..)) && self.rows.track(i).is_none() => {
+                if let Some(Item::Collection { id, title, .. }) = self.discovery.items.get(i) {
+                    self.open_feed(ui, Feed::Browse(id.clone()), title.clone());
+                }
+            }
+            Action::Pick | Action::Shuffle | Action::PlayAll
+                if action != Action::Pick || self.rows.track(i).is_some() =>
+            {
                 let mut tracks = self.rows.tracks();
                 if action == Action::Shuffle {
                     fastrand::shuffle(&mut tracks);
                 }
-                self.queue.replace(tracks, i);
+                if tracks.is_empty() {
+                    return;
+                }
+                let index = if action == Action::Pick && matches!(self.page, Page::Feed(..)) {
+                    self.discovery
+                        .items
+                        .iter()
+                        .take(i)
+                        .filter(|item| item.song().is_some())
+                        .count()
+                } else {
+                    i
+                };
+                self.queue.replace(tracks, index);
                 self.queue_dirty = true;
                 self.play(ui);
             }
@@ -531,7 +681,7 @@ impl State {
             }
             Action::Toggle => {
                 if self.queue.current().is_none() {
-                    if self.rows.track(0).is_some() {
+                    if ui.get_has_songs() {
                         self.queue.replace(self.rows.tracks(), 0);
                         self.queue_dirty = true;
                         self.play(ui);
@@ -591,6 +741,8 @@ impl State {
         if seconds.is_finite() && self.queue.current().is_some() {
             self.progress.seconds =
                 (seconds as f64).clamp(0., (self.progress.duration - 0.05).max(0.));
+            self.listening.preload = None;
+            self.listening.preload_id += 1;
             self.player.seek(self.progress.seconds);
             self.show_position(ui);
             self.save_due = Some(Instant::now());
@@ -609,6 +761,9 @@ impl State {
         self.service.cancel_resolution();
         self.stream_id += 1;
         self.player.stop();
+        self.listening.preload = None;
+        self.listening.preload_id += 1;
+        self.listening.waiting = false;
         self.resolved = false;
         self.playing = false;
         self.loading = false;
@@ -640,7 +795,8 @@ impl State {
             self.playing = true;
             ui.set_loading(true);
             ui.set_playing(true);
-            self.service.resolve(q.track.clone(), self.stream_id);
+            self.service
+                .resolve(q.track.clone(), self.stream_id, None, self.progress.quality);
         }
         if self.queue_dirty {
             self.render_queue(ui);
@@ -678,6 +834,8 @@ impl State {
     fn switch_profile(&mut self, ui: &AppWindow, user: Account, client: Youtube) -> Result<()> {
         *self = State::new(self.service.folder.clone(), user, client)?;
         ui.set_show_queue(false);
+        ui.set_show_lyrics(false);
+        ui.set_lines(Default::default());
         self.restore_controls(ui);
         ui.set_notice("".into());
         ui.set_dialog(0);
@@ -688,6 +846,55 @@ impl State {
     fn handle(&mut self, ui: &AppWindow, msg: Message) -> Result<()> {
         match msg {
             Message::PlaybackError(err) => return Err(err),
+            Message::Discovery(id, result) if id == self.search_id => {
+                self.searching = false;
+                self.discovery.items = Rc::new(result.unwrap_or_else(|err| {
+                    self.notice(ui, err);
+                    vec![]
+                }));
+                self.render(ui);
+            }
+            Message::Suggestions(id, labels) if id == self.discovery.suggestion_id => {
+                self.set_suggestions(ui, labels)
+            }
+            Message::Managed(result) => {
+                self.syncing = false;
+                self.service.send(Command::Read);
+                if std::mem::take(&mut self.sync_again) {
+                    self.next_sync = Instant::now() + Duration::from_secs(1);
+                }
+                self.status(ui);
+                result?;
+                self.notice(ui, "Playlist updated");
+            }
+            Message::Preload(g, id, Ok(source))
+                if g == self.listening.preload_id && Some(id) == self.listening.preload =>
+            {
+                match source {
+                    Source::Local(path) => self.player.prepare_next(path, None),
+                    Source::Remote(url, ua) => self.player.prepare_next(url, Some(ua)),
+                }
+            }
+            Message::Radio(id, result) if id == self.stream_id => {
+                self.listening.fetching = false;
+                self.received_radio(ui, result);
+            }
+            Message::Lyrics(id, result) if self.listening.lyrics_for == Some(id) => match result {
+                Ok(lines) => {
+                    ui.set_lines(
+                        Rc::new(VecModel::from(
+                            lines
+                                .iter()
+                                .map(|l| SharedString::from(l.text.as_str()))
+                                .collect::<Vec<_>>(),
+                        ))
+                        .into(),
+                    );
+                    self.listening.lines = lines;
+                    ui.set_lyrics_status("".into());
+                }
+                Err(e) => ui.set_lyrics_status(e.to_string().into()),
+            },
             Message::Snapshot(result, changed) => {
                 self.view = result?;
                 self.render(ui);
@@ -771,6 +978,12 @@ impl State {
     }
 
     pub fn tick(&mut self, ui: &AppWindow) {
+        if let Some((when, _)) = &self.discovery.due
+            && Instant::now() >= *when
+            && let Some((_, query)) = self.discovery.due.take()
+        {
+            self.service.suggest(query, self.discovery.suggestion_id);
+        }
         if self.hide_notice.is_some_and(|end| Instant::now() >= end) {
             self.hide_notice = None;
             ui.set_notice("".into());
@@ -795,7 +1008,10 @@ impl State {
         self.capture_position();
         while let Some(event) = self.player.poll() {
             match event {
-                Event::Started => {
+                Event::Started | Event::Transition => {
+                    if matches!(event, Event::Transition) {
+                        self.transitioned(ui);
+                    }
                     if self.loading
                         && let Some(q) = self.queue.current()
                     {
@@ -803,12 +1019,23 @@ impl State {
                         self.recent.insert(0, q.track.clone());
                         self.recent.truncate(150);
                         self.recent_dirty = true;
-                        if matches!(self.page, Page::History) {
+                        if matches!(self.page, Page::History | Page::Home) {
                             self.render(ui);
                         }
                     }
                     self.loading = false;
                     ui.set_loading(false);
+                }
+                Event::Ended
+                    if self.listening.fetching
+                        && self.listening.radio == Some(self.stream_id)
+                        && self.successor().is_none()
+                        && self.progress.autoplay =>
+                {
+                    self.listening.waiting = true;
+                    self.loading = true;
+                    self.resolved = false;
+                    ui.set_loading(true);
                 }
                 Event::Ended => self.next(ui, true),
                 Event::Error(message) => {
@@ -817,6 +1044,7 @@ impl State {
                 }
             }
         }
+        self.update_listening(ui);
         if self.queue_dirty
             || self.recent_dirty
             || self.save_due.is_some_and(|due| Instant::now() >= due)

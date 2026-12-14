@@ -76,6 +76,8 @@ fn media_url(url: &Url) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioFormat {
     Automatic,
+    Saver,
+    Highest,
     Opus,
     Aac,
 }
@@ -105,7 +107,12 @@ fn best_audio<'a>(response: &'a Value, id: &str, wanted: AudioFormat) -> Option<
                 return None;
             }
             let bitrate = format["bitrate"].as_u64().unwrap_or_default();
-            Some(((!aac, bitrate), url))
+            let rank = match wanted {
+                AudioFormat::Saver => (bitrate > 0, u64::MAX - bitrate),
+                AudioFormat::Highest => (true, bitrate),
+                _ => (!aac, bitrate),
+            };
+            Some((rank, url))
         })
         .max_by_key(|(priority, _)| *priority)
         .map(|(_, url)| url)
@@ -268,6 +275,14 @@ mod tests {
             Some("https://r.googlevideo.com/aac")
         );
         assert_eq!(best_audio(&player, "other", AudioFormat::Automatic), None);
+        assert_eq!(
+            best_audio(&player, "one", AudioFormat::Saver),
+            Some("https://r.googlevideo.com/aac")
+        );
+        assert_eq!(
+            best_audio(&player, "one", AudioFormat::Highest),
+            Some("https://r.googlevideo.com/opus")
+        );
         assert_eq!(
             best_audio(&player, "one", AudioFormat::Opus),
             Some("https://r.googlevideo.com/opus")

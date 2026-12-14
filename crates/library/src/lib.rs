@@ -41,6 +41,10 @@ pub struct Progress {
     pub volume: f32,
     pub unmuted: f32,
     pub repeat: u8,
+    #[serde(default)]
+    pub quality: u8,
+    #[serde(default)]
+    pub autoplay: bool,
 }
 
 impl Default for Progress {
@@ -52,6 +56,8 @@ impl Default for Progress {
             volume: 0.7,
             unmuted: 0.7,
             repeat: 0,
+            quality: 0,
+            autoplay: false,
         }
     }
 }
@@ -136,7 +142,8 @@ impl Store {
                 && (0. ..=1.).contains(&p.volume)
                 && p.unmuted > 0.
                 && p.unmuted <= 1.
-                && p.repeat <= 2,
+                && p.repeat <= 2
+                && p.quality <= 2,
             "Invalid saved playback position or settings."
         );
         Ok(playback)
@@ -224,6 +231,30 @@ impl Store {
         let mut library = snapshot(&tx, &key)?;
         check_edit(&library, &edit)?;
         project(&mut library, &edit);
+        save_snapshot(&tx, &key, library)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn manage_local(
+        &mut self,
+        account: &Account,
+        action: &metro_core::Manage,
+        new_id: &str,
+    ) -> Result<()> {
+        let key = profile(account)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            journal(&tx, &key)?.is_empty(),
+            "Finish syncing edits first."
+        );
+        let mut library = snapshot(&tx, &key)?;
+        action
+            .apply(&mut library, new_id)
+            .map_err(anyhow::Error::msg)?;
+        validate(&library)?;
         save_snapshot(&tx, &key, library)?;
         tx.commit()?;
         Ok(())
@@ -1004,6 +1035,8 @@ mod tests {
             volume: 0.,
             unmuted: 0.25,
             repeat: 1,
+            quality: 2,
+            autoplay: true,
         };
         {
             let mut db = Store::open(&path)?;

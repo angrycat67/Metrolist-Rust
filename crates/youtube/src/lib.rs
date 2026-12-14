@@ -1,6 +1,8 @@
 //! Blocking YouTube Music client. Call from a worker thread.
 
 mod auth;
+mod discover;
+pub use discover::{Feed, Item};
 mod parse;
 mod player;
 pub use player::AudioFormat;
@@ -173,7 +175,9 @@ impl Youtube {
         self.active()?;
         let response = request.json(&body).send().map_err(|_| Error::Network)?;
         self.active()?;
-        let write = path == "browse/edit_playlist" || path.starts_with("like/");
+        let write = path == "browse/edit_playlist"
+            || path.starts_with("playlist/")
+            || path.starts_with("like/");
         match response.status().as_u16() {
             200..=299 => {}
             401 if signed => return Err(Error::Unauthorized),
@@ -351,6 +355,42 @@ impl Youtube {
 
     /// A successful request still needs read-back. Never replay an uncertain
     /// addition until the updated server occurrences have been reconciled.
+    pub fn manage(&self, action: &metro_core::Manage) -> Result<Option<String>> {
+        use metro_core::Manage;
+        if self.verified.get().is_none() {
+            return Err(Error::Unauthorized);
+        }
+        let (path, body) = match action {
+            Manage::Create { title } => (
+                "playlist/create",
+                json!({"title":title.trim(),"privacyStatus":"PRIVATE"}),
+            ),
+            Manage::Delete { playlist } => ("playlist/delete", json!({"playlistId":playlist})),
+            Manage::Swap {
+                playlist,
+                first,
+                second,
+            } => (
+                "browse/edit_playlist",
+                json!({"playlistId":playlist,"actions":[{"action":"ACTION_MOVE_VIDEO_BEFORE","setVideoId":second,"movedSetVideoIdSuccessor":first}]}),
+            ),
+        };
+        let res = self.post(path, Profile::Music, body)?;
+        if res["status"] == "STATUS_FAILED" || res["status"] == "STATUS_ERROR" {
+            return Err(Error::Rejected(
+                "YouTube Music declined the playlist change.".into(),
+            ));
+        }
+        if matches!(action, Manage::Create { .. }) {
+            return res["playlistId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(|s| Some(s.to_owned()))
+                .ok_or(Error::Incomplete);
+        }
+        Ok(None)
+    }
+
     pub fn apply(&self, edit: &Edit) -> Result<()> {
         if self.verified.get().is_none() {
             return Err(Error::Unauthorized);

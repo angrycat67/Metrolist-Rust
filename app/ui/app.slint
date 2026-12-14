@@ -3,12 +3,14 @@ import { Slider, ListView, Palette } from "std-widgets.slint";
 
 export struct Row {
     title: string, artist: string, album: string, time: string, art: image,
-    liked: bool, pending: bool, track-id: string,
+    collection: bool, remote: bool, liked: bool, pending: bool, track-id: string,
 }
 
 export enum Action {
     library, liked, playlists, history, files, account, reauthorize, refresh, pick, like, add, remove,
     enqueue, shuffle, toggle, previous, next, repeat, mute, current-like,
+    home, explore, charts, releases, filter, back, play-all, radio, autoplay, quality, lyric-seek,
+    delete-playlist, playlist-up, playlist-down,
     queue-play, queue-up, queue-down, queue-remove, clear-queue, clear-history, add-to, retry, discard
 }
 
@@ -21,6 +23,26 @@ export component AppWindow inherits Window {
     default-font-family: "Segoe UI";
     default-font-size: 14px;
     in property <[Row]> rows;
+    in property <bool> has-songs;
+    in property <[string]> suggestions;
+    in property <int> quality;
+    in property <bool> autoplay;
+    in-out property <bool> show-lyrics;
+    in property <[string]> lines;
+    in property <int> lyric-line: -1;
+    in property <string> lyrics-status: "Choose a song first.";
+    callback suggest(string);
+    function center-lyrics() {
+        lyrics.viewport-y = -clamp(root.lyric-line * 66px - (lyrics.height - 66px) / 2,
+            0px, max(0px, root.lines.length * 66px - lyrics.height));
+    }
+    changed lyric-line => { root.center-lyrics(); }
+    function toggle-lyrics() {
+        root.show-queue = false;
+        root.show-lyrics = !root.show-lyrics;
+        root.center-lyrics();
+        keys.focus();
+    }
     in property <[Row]> queue;
     in property <int> queue-index: -1;
     in property <[string]> choices;
@@ -66,6 +88,7 @@ export component AppWindow inherits Window {
         }
     }
     function toggle-queue() {
+        root.show-lyrics = false;
         root.show-queue = !root.show-queue;
         keys.focus();
         if (root.show-queue && root.queue-index >= 0) {
@@ -80,10 +103,12 @@ export component AppWindow inherits Window {
             if (e.text == Key.Escape) {
                 if (root.dialog != 0) { root.dialog = 0; }
                 else if (root.show-queue) { root.toggle-queue(); }
+                else if (root.show-lyrics) { root.toggle-lyrics(); }
                 else { keys.focus(); }
                 return accept;
             }
             if (root.dialog != 0) { return reject; }
+            if (e.modifiers.control && e.text == "l") { root.toggle-lyrics(); return accept; }
             if (e.modifiers.control && e.text == "k") { searchbox.activate(); return accept; }
             if (e.modifiers.control && e.text == "j") { root.toggle-queue(); return accept; }
             if (e.text == Key.Space) { root.act(Action.toggle, 0); return accept; }
@@ -110,18 +135,25 @@ export component AppWindow inherits Window {
         Label { x: 64px; y: 0px; width: 132px; height: 58px; text: root.account-label; font-weight: 600;
             TouchArea { mouse-cursor: pointer; clicked => { root.dialog = 3; } } }
         searchbox := Field {
-            width: min(476px, root.width - 454px); x: (root.width - self.width) / 2; y: 10px;
+            width: min(476px, root.width - 540px); x: (root.width - self.width) / 2; y: 10px;
             placeholder: @tr("Search music…"); search: true;
+            edited(query) => { root.suggest(query); }
             submit(query) => { root.search(query); keys.focus(); }
         }
-        Label { x: root.width - 222px; y: 0px; width: 156px; height: 58px; text: root.status;
+        Btn { x: root.width - 96px; y: 11px; name: @tr("Playback options"); plain: true;
+            icon: @image-url("icons/Tune.svg"); clicked => {root.dialog = 7;} }
+        Label { x: root.width - 263px; y: 0px; width: 156px; height: 58px; text: root.status;
             horizontal-alignment: right; font-size: 12px; color: Theme.muted; }
         Btn { x: root.width - 55px; y: 11px; icon: @image-url("icons/Refresh.svg");
             name: root.expired ? @tr("Sign in again") : @tr("Refresh library"); plain: true; enabled: !root.busy;
             clicked => { root.act(Action.refresh, 0); } }
         // Compact navigation rail
         VerticalLayout {
-            x: 0px; y: 75px; width: 94px; height: 338px; spacing: 3px;
+            x: 0px; y: 60px; width: 94px; height: root.signed-in ? 329px : 384px; spacing: 1px;
+            RailButton { icon: @image-url("icons/Home.svg"); label: @tr("Home"); selected: root.page == 6;
+                clicked => { keys.focus(); root.act(Action.home, 0); } }
+            RailButton { icon: @image-url("icons/Discover.svg"); label: @tr("Explore"); selected: root.page >= 7 && root.page <= 9;
+                clicked => { keys.focus(); root.act(Action.explore, 0); } }
             RailButton { icon: @image-url("icons/LibraryMusic.svg"); label: @tr("Library"); selected: root.page == 0;
                 clicked => { keys.focus(); root.act(Action.library, 0); } }
             RailButton { icon: @image-url("icons/Favorite.svg"); label: @tr("Liked"); selected: root.page == 1;
@@ -135,18 +167,19 @@ export component AppWindow inherits Window {
         }
         body := Rectangle {
             x: 94px; y: 58px; height: parent.height - 172px;
-            width: parent.width - self.x - 12px - (root.show-queue ? drawer.width + 10px : 0px);
+            width: parent.width - self.x - 12px - (root.show-queue || root.show-lyrics ? drawer.width + 10px : 0px);
             background: Theme.panel; border-radius: 19px;
             animate width { duration: 160ms; easing: ease-out; }
             property <length> pad: max(16px, min(115px, (self.width - 912px) / 2));
             property <length> content: self.width - self.pad * 2;
             property <bool> compact: self.content < 640px;
             property <bool> can-clear: root.page == 4 && root.rows.length > 0;
-            if root.page == 3 : Btn { x: body.pad; y: 24px; icon: @image-url("icons/ArrowBack.svg"); plain: true;
-                name: @tr("All playlists"); clicked => { root.act(Action.playlists, 0); } }
+            property <bool> tabs: (root.page >= 7 && root.page <= 11) || root.page == 5;
+            if root.page == 3 || root.page == 12 : Btn { x: body.pad; y: 24px; icon: @image-url("icons/ArrowBack.svg"); plain: true;
+                name: @tr("Back"); clicked => { root.act(root.page == 3 ? Action.playlists : Action.back, 0); } }
             heading := Label {
-                x: body.pad + (root.page == 3 ? 42px : 0px); y: 17px; height: 35px;
-                width: body.width - body.pad - self.x - (root.page == 2 ? 0px : (body.compact ? 100px : 182px)) - (root.editable || body.can-clear ? 45px : 0px);
+                x: body.pad + (root.page == 3 || root.page == 12 ? 42px : 0px); y: 17px; height: 35px;
+                width: body.width - body.pad - self.x - (root.page == 2 ? 145px : !root.has-songs ? 0px : (body.compact ? 100px : 182px)) - (root.editable ? 86px : body.can-clear ? 45px : 0px);
                 text: root.heading; font-weight: 600; font-size: 25px;
             }
             Label { x: heading.x; y: 53px; height: 19px; width: heading.width;
@@ -156,31 +189,51 @@ export component AppWindow inherits Window {
                 icon: @image-url("icons/Edit.svg"); plain: true; name: @tr("Rename playlist");
                 clicked => { root.dialog = 2; }
             }
+            if root.page == 2 : Btn {
+                x: body.width - body.pad - self.width; y: 24px; height: 41px; primary: true;
+                icon: @image-url("icons/Add.svg"); label: @tr("New playlist");
+                clicked => { root.dialog = 5; }
+            }
+            if root.editable : Btn {
+                x: heading.x + min(heading.width, heading.preferred-width) + 45px; y: 19px;
+                icon: @image-url("icons/Delete.svg"); plain: true; name: @tr("Delete playlist");
+                clicked => {root.dialog = 6;}
+            }
             if body.can-clear : Btn {
                 x: body.width - body.pad - (body.compact ? 140px : 210px); y: 24px;
                 icon: @image-url("icons/Delete.svg"); name: @tr("Clear local history");
                 plain: true; width: 40px; height: 41px;
                 clicked => { root.dialog = 4; }
             }
-            if root.page != 2 : Btn {
+            if root.has-songs : Btn {
                 x: body.width - body.pad - self.width - (body.compact ? 53px : 123px); y: 24px;
                 icon: @image-url("icons/Shuffle.svg"); name: @tr("Shuffle"); enabled: root.rows.length > 0;
                 width: 41px; height: 41px; clicked => { root.act(Action.shuffle, 0); }
             }
-            if root.page != 2 : Btn {
+            if root.has-songs : Btn {
                 x: body.width - body.pad - self.width; y: 24px;
                 icon: @image-url("icons/PlayArrow.svg"); primary: true; name: @tr("Play all");
                 label: body.compact ? "" : @tr("Play all"); enabled: root.rows.length > 0;
                 width: body.compact ? 42px : 112px; height: 41px;
-                clicked => { root.act(Action.pick, 0); }
+                clicked => { root.act(Action.play-all, 0); }
             }
-            divider := Rectangle { x: body.pad; y: 85px; width: body.content; height: 1px; background: #1a2b4d; }
+            if body.tabs : HorizontalLayout {
+                x: body.pad; y: 81px; height: 32px; width: 309px; spacing: 6px;
+                property <bool> browse: root.page >= 7 && root.page <= 9;
+                Btn { height: 32px; width: 88px; label: parent.browse ? @tr("Explore") : @tr("Songs"); selected: root.page == 7 || root.page == 5;
+                    clicked => {root.act(parent.browse ? Action.explore : Action.filter, 0);} }
+                Btn { height: 32px; width: 88px; label: parent.browse ? @tr("Trending") : @tr("Artists"); selected: root.page == 8 || root.page == 10;
+                    clicked => {root.act(parent.browse ? Action.charts : Action.filter, 1);} }
+                Btn { height: 32px; width: 121px; label: parent.browse ? @tr("New releases") : @tr("Albums"); selected: root.page == 9 || root.page == 11;
+                    clicked => {root.act(parent.browse ? Action.releases : Action.filter, 2);} }
+            }
+            divider := Rectangle { x: body.pad; y: body.tabs ? 125px : 85px; width: body.content; height: 1px; background: #1a2b4d; }
             if root.rows.length == 0 : Label {
-                x: body.pad; y: 100px; width: body.content; height: parent.height - 130px;
+                x: body.pad; y: divider.y + 15px; width: body.content; height: parent.height - self.y - 30px;
                 wrap: word-wrap; text: root.empty-message; horizontal-alignment: center; color: Theme.muted;
             }
             items := ListView {
-                x: body.pad - 8px; y: 94px; width: body.content + 16px; height: parent.height - 106px - issue-bar.height;
+                x: body.pad - 8px; y: divider.y + 9px; width: body.content + 16px; height: parent.height - self.y - 12px - issue-bar.height;
                 for item[i] in root.rows : Rectangle {
                     height: 60px; width: items.visible-width;
                     property <bool> active-track: item.track-id != "" && root.current.track-id == item.track-id;
@@ -189,32 +242,38 @@ export component AppWindow inherits Window {
                     accessible-role: list-item; accessible-label: item.title + " · " + item.artist;
                     accessible-action-default => { root.act(Action.pick, i); }
                     Cover { x: 9px; y: 7px; width: 46px; height: 46px; art: item.art; }
-                    property <length> end: self.width - (root.page == 2 ? 54px : root.editable ? 217px : 180px);
-                    property <length> split: self.width > 680px && root.page != 2 ? (self.end - 68px) * 0.60 + 68px : self.end;
+                    property <length> end: self.width - (item.collection ? 54px : root.editable ? (self.width < 510px ? 210px : 281px) : 180px);
+                    property <length> split: self.width > 680px && !item.collection ? (self.end - 68px) * 0.60 + 68px : self.end;
                     Label { x: 68px; y: 8px; width: parent.split - 75px; height: 23px;
                         text: item.title; font-weight: 600; color: parent.active-track ? Theme.highlight : Theme.ink; }
                     Label { x: 68px; y: 31px; width: parent.split - 75px; height: 20px;
                         text: item.artist; color: Theme.muted; font-size: 12px; }
                     Label { x: parent.split; width: max(0px, parent.end - parent.split - 6px); height: 60px;
                         text: item.album; color: Theme.muted; font-size: 13px; }
-                    if root.page != 2 : Label { x: parent.end + 4px; width: 45px; height: 60px;
+                    if !item.collection && (!root.editable || parent.width >= 510px) : Label { x: parent.end + 4px; width: 45px; height: 60px;
                         text: item.time; color: Theme.muted; font-size: 12px; horizontal-alignment: right; }
-                    if root.page == 2 : Image { x: parent.width - 37px; width: 21px; height: 21px;
+                    if item.collection : Image { x: parent.width - 37px; width: 21px; height: 21px;
                         source: @image-url("icons/ChevronRight.svg"); colorize: Theme.muted; }
                     hit := TouchArea { mouse-cursor: pointer; clicked => { keys.focus(); root.cursor = i; root.act(Action.pick, i); } }
-                    if root.page != 2 : Btn {
+                    if !item.collection && (!root.editable || parent.width >= 510px) : Btn {
                         x: parent.end + 58px; y: 12px; plain: true;
                         icon: item.liked ? @image-url("icons/Favorite.svg") : @image-url("icons/FavoriteBorder.svg");
                         name: item.liked ? @tr("Unlike") : @tr("Like"); tint: item.liked ? Theme.highlight : Theme.muted;
                         clicked => { root.act(Action.like, i); }
                     }
-                    if root.page != 2 : Btn { x: parent.end + 96px; y: 12px; plain: true;
+                    if !item.collection : Btn { x: parent.end + (root.editable && parent.width < 510px ? 5px : 96px); y: 12px; plain: true;
                         name: @tr("Add to playlist"); icon: @image-url("icons/PlaylistAdd.svg");
                         clicked => { root.act(Action.add, i); } }
-                    if root.page != 2 : Btn { x: parent.end + 134px; y: 12px; plain: true;
+                    if !item.collection : Btn { x: parent.end + (root.editable && parent.width < 510px ? 42px : 134px); y: 12px; plain: true;
                         name: @tr("Add to queue"); icon: @image-url("icons/QueueMusic.svg");
                         clicked => { root.act(Action.enqueue, i); } }
-                    if root.editable : Btn { x: parent.end + 172px; y: 12px; plain: true;
+                    if root.editable : Btn { x: parent.width - 113px; y: 12px; plain: true; width: 32px;
+                        name: @tr("Move song up"); icon: @image-url("icons/KeyboardArrowUp.svg"); enabled: i > 0;
+                        clicked => {root.act(Action.playlist-up, i);} }
+                    if root.editable : Btn { x: parent.width - 78px; y: 12px; plain: true; width: 32px;
+                        name: @tr("Move song down"); icon: @image-url("icons/KeyboardArrowDown.svg"); enabled: i + 1 < root.rows.length;
+                        clicked => {root.act(Action.playlist-down, i);} }
+                    if root.editable : Btn { x: parent.width - 43px; y: 12px; plain: true;
                         name: @tr("Remove from playlist"); icon: @image-url("icons/Remove.svg");
                         clicked => { root.act(Action.remove, i); } }
                     if item.pending : Rectangle { x: 47px; y: 42px; width: 11px; height: 11px; border-radius: 6px;
@@ -261,6 +320,32 @@ export component AppWindow inherits Window {
             }
         }
 
+        Rectangle {
+            x: drawer.x; y: drawer.y; width: drawer.width; height: drawer.height; visible: root.show-lyrics;
+            background: Theme.panel; border-radius: 19px;
+            Label { x: 20px; y: 17px; height: 29px; text: @tr("Lyrics"); font-size: 20px; font-weight: 600; }
+            Label { x: 20px; y: 48px; width: parent.width - 42px; height: 22px; font-size: 13px; color: Theme.muted; text: root.current.title; }
+            Btn { x: parent.width - 51px; y: 14px; plain: true; name: @tr("Close lyrics"); icon: @image-url("icons/Close.svg");
+                clicked => {root.toggle-lyrics();} }
+            if root.lines.length == 0 : Label { x: 19px; width: parent.width - 38px; y: 80px; height: parent.height - 118px;
+                color: Theme.muted; text: root.lyrics-status; wrap: word-wrap; horizontal-alignment: center; }
+            lyrics := ListView {
+                x: 13px; width: parent.width - 26px; y: 83px; height: parent.height - 122px;
+                for words[i] in root.lines : Rectangle {
+                    height: 66px; width: lyrics.visible-width; border-radius: 10px;
+                    background: i == root.lyric-line ? Theme.chip : line-hit.has-hover ? #142349 : transparent;
+                    accessible-role: button; accessible-label: words;
+                    accessible-action-default => {root.act(Action.lyric-seek, i);}
+                    Label { x: 10px; width: parent.width - 20px; height: 62px; text: words; wrap: word-wrap;
+                        color: i == root.lyric-line ? Theme.highlight : Theme.muted;
+                        font-size: i == root.lyric-line ? 17px : 15px; font-weight: i == root.lyric-line ? 700 : 400; }
+                    line-hit := TouchArea { mouse-cursor: pointer; clicked => {root.act(Action.lyric-seek, i);} }
+                }
+            }
+            Label { x: 20px; width: parent.width - 40px; height: 26px; y: parent.height - 32px;
+                text: root.current.remote ? @tr("Timed lyrics by LRCLIB") : root.lines.length > 0 ? @tr("Local LRC") : "";
+                color: Theme.muted; font-size: 11px; }
+        }
         // Persistent player
         player := Rectangle {
             y: parent.height - 110px; height: 110px;
@@ -289,22 +374,35 @@ export component AppWindow inherits Window {
                 icon: @image-url("icons/SkipPrevious.svg"); name: @tr("Previous"); enabled: root.queue.length > 0;
                 clicked => { root.act(Action.previous, 0); } }
             Btn { x: parent.width / 2 - 74px; y: 43px; width: 148px; height: 50px; primary: true; size: 25px;
-                enabled: root.queue.length > 0 || (root.page != 2 && root.rows.length > 0);
+                enabled: root.queue.length > 0 || root.has-songs;
                 icon: root.playing ? @image-url("icons/Pause.svg") : @image-url("icons/PlayArrow.svg");
                 label: root.loading ? @tr("Loading…") : root.playing ? @tr("Pause") : @tr("Play");
                 clicked => { root.act(Action.toggle, 0); } }
             Btn { x: parent.width / 2 + 83px; y: 45px; width: 46px; height: 46px;
                 icon: @image-url("icons/SkipNext.svg"); name: @tr("Next"); enabled: root.queue.length > 0;
                 clicked => { root.act(Action.next, 0); } }
-            Btn { x: parent.width - 258px; y: 50px; icon: @image-url("icons/QueueMusic.svg");
+            Btn { x: parent.width - 284px; y: 50px; icon: @image-url("icons/Lyrics.svg");
+                selected: root.show-lyrics; name: @tr("Lyrics"); enabled: root.queue.length > 0; clicked => {root.toggle-lyrics();} }
+            Btn { x: parent.width - 244px; y: 50px; icon: @image-url("icons/QueueMusic.svg");
                 selected: root.show-queue; name: @tr("Queue"); clicked => { root.toggle-queue(); } }
-            Btn { x: parent.width - 216px; y: 50px;
+            Btn { x: parent.width - 204px; y: 50px;
                 icon: root.repeat-mode == 2 ? @image-url("icons/RepeatOne.svg") : @image-url("icons/Repeat.svg");
                 selected: root.repeat-mode > 0; name: @tr("Repeat"); clicked => { root.act(Action.repeat, 0); } }
-            Btn { x: parent.width - 174px; y: 50px; icon: root.volume > 0 ? @image-url("icons/VolumeUp.svg") : @image-url("icons/VolumeOff.svg");
+            Btn { x: parent.width - 164px; y: 50px; icon: root.volume > 0 ? @image-url("icons/VolumeUp.svg") : @image-url("icons/VolumeOff.svg");
                 name: @tr("Mute or restore volume"); clicked => { root.act(Action.mute, 0); } }
-            Slider { x: parent.width - 130px; y: 57px; width: 111px; maximum: 1; step: 0.01; value <=> root.volume;
+            Slider { x: parent.width - 126px; y: 57px; width: 104px; maximum: 1; step: 0.01; value <=> root.volume;
                 accessible-label: @tr("Volume"); changed(v) => { root.loudness(v); } }
+        }
+        if root.suggestions.length > 0 && searchbox.active : Rectangle {
+            x: searchbox.x; y: 54px; width: searchbox.width; height: root.suggestions.length * 40px + 12px;
+            background: #122749; border-radius: 15px; border-width: 1px; border-color: #274779;
+            for suggestion[i] in root.suggestions : Rectangle {
+                x: 6px; width: parent.width - 12px; y: 6px + i * 40px; height: 40px;
+                background: suggest-hit.has-hover ? Theme.active : transparent; border-radius: 9px;
+                Label { x: 14px; width: parent.width - 28px; height: parent.height; text: suggestion; }
+                suggest-hit := TouchArea { mouse-cursor: pointer;
+                    clicked => { searchbox.value = suggestion; root.search(suggestion); keys.focus(); } }
+            }
         }
         if root.notice != "" : Rectangle {
             background: #dce7ff; border-radius: 12px; width: min(root.width - 130px, 560px);
@@ -316,24 +414,48 @@ export component AppWindow inherits Window {
         background: #02091ecc;
         TouchArea { clicked => { root.dialog = 0; } }
         Rectangle {
-            width: 422px; height: root.dialog == 1 ? 360px : 234px;
+            width: 422px; height: root.dialog == 1 ? 360px : root.dialog == 7 ? 308px : 234px;
             background: #122749; border-radius: 25px;
             TouchArea {}
             Label { x: 24px; y: 20px; width: parent.width - 85px; height: 39px; font-size: 21px; font-weight: 600;
                 text: root.dialog == 1 ? @tr("Add to playlist") : root.dialog == 2 ? @tr("Rename playlist")
-                    : root.dialog == 4 ? @tr("Clear local history?") : root.account-label; }
+                    : root.dialog == 4 ? @tr("Clear local history?") : root.dialog == 5 ? @tr("New playlist")
+                    : root.dialog == 6 ? @tr("Delete playlist?") : root.dialog == 7 ? @tr("Playback options") : root.account-label; }
             Btn { x: parent.width - 58px; y: 21px; plain: true; icon: @image-url("icons/Close.svg"); name: @tr("Close"); clicked => { root.dialog = 0; } }
             if root.dialog == 1 : ListView {
                 x: 23px; y: 69px; width: parent.width - 46px; height: parent.height - 90px;
                 for name[i] in root.choices : Btn { label: name; height: 48px; width: 358px;
                     clicked => { root.dialog = 0; root.act(Action.add-to, i); } }
             }
-            if root.dialog == 2 : Rectangle {
-                init => { rename-box.value = root.heading; rename-box.activate(); }
+            if root.dialog == 2 || root.dialog == 5 : Rectangle {
+                init => { rename-box.value = root.dialog == 5 ? "" : root.heading; rename-box.activate(); }
                 rename-box := Field { x: 22px; y: 86px; width: parent.width - 44px; placeholder: @tr("Playlist name");
                     submit(v) => { root.rename(v); } }
                 Btn { x: parent.width - 128px; width: 104px; y: parent.height - 65px; label: @tr("Save"); primary: true;
                     clicked => { root.rename(rename-box.value); } }
+            }
+            if root.dialog == 6 : Rectangle {
+                Label {x: 24px; y: 62px; height: 90px; width: parent.width - 48px; wrap: word-wrap;
+                    text: @tr("Delete “") + root.heading + (root.signed-in ? @tr("” from YouTube Music? This cannot be undone.") : @tr("” from this profile? This cannot be undone.")); }
+                Btn {x: 24px; y: 170px; label: @tr("Cancel"); clicked => {root.dialog = 0;} }
+                Btn {x: parent.width - self.width - 24px; y: 170px; label: @tr("Delete playlist"); primary: true;
+                    clicked => {root.dialog = 0; root.act(Action.delete-playlist,0);} }
+            }
+            if root.dialog == 7 : Rectangle {
+                Label { x: 24px; y: 70px; width: 360px; height: 24px; text: @tr("Streaming quality"); font-weight: 600; }
+                HorizontalLayout {
+                    x: 24px; y: 102px; height: 36px; width: 340px; spacing: 8px;
+                    for name[i] in [@tr("Automatic"), @tr("Data saver"), @tr("Highest")] : Btn {
+                        label: name; selected: root.quality == i;
+                        clicked => { root.act(Action.quality, i); root.dialog = 0; }
+                    }
+                }
+                Label {x: 24px; y: 155px; height: 26px; text: @tr("Autoplay"); font-weight: 600;}
+                Label {x: 24px; y: 184px; width: 256px; height: 38px; wrap: word-wrap; text: @tr("Continue with related songs after the queue ends."); color: Theme.muted; font-size: 13px;}
+                Btn {x: 316px; width: 78px; y: 174px; label: root.autoplay ? @tr("On") : @tr("Off"); name: @tr("Toggle autoplay");
+                    selected: root.autoplay; clicked => {root.act(Action.autoplay,0);} }
+                Btn {x: 24px; y: 242px; label: @tr("Song radio"); enabled: root.current.remote;
+                    icon: @image-url("icons/Discover.svg"); clicked => {root.dialog = 0; root.act(Action.radio,0);} }
             }
             if root.dialog == 3 : Rectangle {
                 Label { x: 24px; y: 63px; width: parent.width - 48px; height: 96px; wrap: word-wrap; color: Theme.muted;

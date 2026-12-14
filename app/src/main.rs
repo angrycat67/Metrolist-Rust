@@ -2,6 +2,7 @@
 
 mod artwork;
 mod demo;
+mod lyrics;
 mod rows;
 mod service;
 mod state;
@@ -58,6 +59,13 @@ fn run() -> Result<()> {
     ui.on_act(move |action, i| {
         if let Some(window) = weak.upgrade() {
             app.borrow_mut().act(&window, action, i.max(0) as usize);
+        }
+    });
+    let weak = ui.as_weak();
+    let app = state.clone();
+    ui.on_suggest(move |query| {
+        if let Some(window) = weak.upgrade() {
+            app.borrow_mut().suggest(&window, &query);
         }
     });
     let weak = ui.as_weak();

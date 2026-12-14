@@ -35,6 +35,26 @@ With the library focused, use **Up** and **Down** to select a row, **Enter** to 
 
 **Account warning.** The [upstream project](https://github.com/MetrolistGroup/Metrolist#readme) warns that unofficial access may violate YouTube’s terms and put an account at risk. Use a dedicated test account and a disposable playlist for verification. Live signed-in behavior remains experimental. No account is needed for local playback.
 
+## Find music
+
+**Home** combines recent plays, likes and songs on this PC. With a signed-in account it opens your YouTube Music recommendations. **Explore** opens the public catalog, including **Trending** and **New releases**. Select a collection to see its contents. The back arrow returns to the previous page. Discovery shows the first available shelves, up to 240 items.
+
+**Search** offers suggestions after two characters. After a short pause the app sends the typed query to YouTube Music, including when signed out. Press **Enter** or select a suggestion, then use **Songs**, **Artists** or **Albums** to switch results. Artist and album rows open their own pages. Play all skips collection links.
+
+## Manage playlists
+
+Open **Playlists** and choose **New playlist**. Use the arrows on a song to move that occurrence. The trash button beside the playlist name asks for confirmation before deletion. The minus button beside a song removes just that occurrence.
+
+Local playlists stay on this PC. Signed-in creation, deletion and reordering require a connection, an editable playlist where applicable, and a fully synced account. New online playlists are private. The app verifies the account and reads back the playlist after a change. If confirmation fails, refresh before trying again. Structural changes are never automatically resubmitted.
+
+## Playback options and lyrics
+
+Open the sliders button beside **Refresh**. **Automatic** prefers Opus, **Data saver** selects the lowest known bitrate and **Highest** selects the highest available bitrate among supported direct streams. A change applies to the next stream. **Song radio** opens recommendations for the current online song. **Autoplay** is off by default. Turn it on to add up to 20 new recommendations when an online queue approaches its end. Quality and autoplay are saved per profile.
+
+The player prepares the next song near the end of playback. When it is ready, both tracks use one audio stream for a gapless transition. A slow connection, an unsupported format or padding already encoded into the source may still produce an audible gap.
+
+**Ctrl+L** opens timed lyrics. Select a line to seek. For local music, put a UTF-8 file like `Song.lrc` next to `Song.flac`. For online tracks, opening the panel sends the song title and artist to [LRCLIB](https://lrclib.net/) to find a timed version. The panel follows the current song until closed. No account cookies or local paths go to LRCLIB.
+
 ## Resume listening
 
 Reopen the app and press **Play** to continue from the saved position. Playback starts paused, even if you closed the window during a song. The app remembers the queue order, selected copy of a repeated song, volume, mute and repeat mode per account and channel on this PC. Closing the window saves the position. During playback the app also saves it about every 15 seconds.
@@ -72,6 +92,9 @@ cargo build --workspace --release --locked
 The GNU package includes the WebView2 loader. Use the unpacked executable for testing. The Windows workflow skips live YouTube Music checks.
 
 ## Manual checks
+
+- `cargo run --release --locked -p metro-youtube --example discovery -- --live` checks anonymous suggestions, feeds, details and radio. It prints counts only.
+- `cargo test --release --locked -p metrolist-rust live_timing_only -- --ignored` checks LRCLIB timings for a public test title without printing lyrics.
 
 - `cargo run --release --locked -p metro-audio --example output_probe` exercises the default output device at zero gain with upstream AAC and Opus fixtures. Append `-- --audible` for a listening check.
 - `cargo run --release --locked -p metro-youtube --example anonymous -- --live` performs a public search and a one-byte audio request.
